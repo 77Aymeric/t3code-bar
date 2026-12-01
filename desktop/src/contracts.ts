@@ -54,7 +54,8 @@ export interface UsageReport {
   untilMs: number;
   notices: string[];
 }
-export interface LimitMember { accountId?: string; estimatedLimitAt?: string | null; label: string; remainingPercent: number; resetAt: string | null; durationMins?: number | null; plan: string | null; evenPaceLeft?: number | null; refillPercent?: number; resetCredits?: number | null }
+export type ForecastState = 'estimating' | 'idle' | 'lastsUntilReset';
+export interface LimitMember { accountId?: string; estimatedLimitAt?: string | null; forecast?: ForecastState | null; label: string; remainingPercent: number; resetAt: string | null; durationMins?: number | null; plan: string | null; evenPaceLeft?: number | null; refillPercent?: number; resetCredits?: number | null }
 export interface LimitRow { id: string; label: string; remainingPercent: number; usedPercent: number; resetAt: string | null; durationMins?: number | null; pace: string | null; members: LimitMember[] }
 export interface LimitGroup { driver: string; label: string; rows: LimitRow[] }
 export interface LimitsReport { groups: LimitGroup[]; notices: string[]; checkedAt: string | null; readFailed?: boolean; skippedFiles?: number; links: { label: string; url: string; message?: string | null; accounts?: string[] }[] }

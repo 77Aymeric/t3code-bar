@@ -7,6 +7,18 @@ const HISTORY_SECONDS: i64 = 3600;
 const FRESH_SECONDS: i64 = 1800;
 const MIN_SAMPLE_SECONDS: i64 = 300;
 
+/// What recent readings say about a window. No value means they say nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Forecast {
+    /// Not enough readings yet to measure a rate.
+    Estimating,
+    /// Usage did not move over the measured period.
+    Idle,
+    /// The window resets before the current rate would exhaust it.
+    LastsUntilReset,
+    LimitAt(DateTime<Utc>),
+}
+
 #[derive(Default)]
 pub(crate) struct QuotaTrends {
     windows: HashMap<(String, String, Option<String>, String), Trend>,
@@ -56,24 +68,32 @@ impl Trend {
         refilled
     }
 
-    fn forecast(&self, at: i64, now: i64, used: f64) -> Option<DateTime<Utc>> {
+    fn forecast(&self, at: i64, now: i64, used: f64) -> Option<Forecast> {
         let &(start, baseline) = self.samples.front()?;
         let &(latest, last_used) = self.samples.back()?;
         if latest != at
             || last_used != used
             || now - latest > FRESH_SECONDS
-            || latest - start < MIN_SAMPLE_SECONDS
-            || used <= baseline
             || used >= 100.0
+            || self.reset.is_some_and(|reset| reset <= now)
         {
             return None;
         }
+        if latest - start < MIN_SAMPLE_SECONDS {
+            return Some(Forecast::Estimating);
+        }
+        if used <= baseline {
+            return Some(Forecast::Idle);
+        }
         let seconds_left = (100.0 - used) * (latest - start) as f64 / (used - baseline);
         let eta = latest.checked_add(seconds_left.ceil() as i64)?;
-        if eta <= now || self.reset.is_some_and(|reset| eta >= reset) {
+        if self.reset.is_some_and(|reset| eta >= reset) {
+            return Some(Forecast::LastsUntilReset);
+        }
+        if eta <= now {
             return None;
         }
-        DateTime::from_timestamp(eta, 0)
+        DateTime::from_timestamp(eta, 0).map(Forecast::LimitAt)
     }
 }
 
@@ -119,7 +139,7 @@ impl QuotaTrends {
         a: &Account,
         w: &Window,
         now: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
+    ) -> Option<Forecast> {
         self.windows.get(&key(a, w))?.forecast(
             a.checked_at.timestamp(),
             now.timestamp(),
@@ -137,10 +157,17 @@ mod tests {
         let mut trend = Trend::default();
         trend.observe(1000, 60.0, Some(4000));
         trend.observe(1600, 70.0, Some(4000));
-        assert_eq!(trend.forecast(1600, 1600, 70.0).unwrap().timestamp(), 3400);
+        assert_eq!(
+            trend.forecast(1600, 1600, 70.0),
+            DateTime::from_timestamp(3400, 0).map(Forecast::LimitAt)
+        );
         assert!(trend.forecast(1600, 3401, 70.0).is_none());
         trend.observe(1900, 70.0, Some(2200));
-        assert!(trend.forecast(1900, 1900, 70.0).is_none());
+        assert_eq!(
+            trend.forecast(1900, 1900, 70.0),
+            Some(Forecast::LastsUntilReset)
+        );
+        assert!(trend.forecast(1900, 2200, 70.0).is_none());
     }
 
     #[test]
@@ -151,7 +178,10 @@ mod tests {
         assert!(!trend.observe(1200, 0.0, Some(6000)));
         assert!(trend.observe(2000, 2.0, Some(6000)));
         assert!(!trend.observe(2000, 2.0, Some(6000)));
-        assert!(trend.forecast(2000, 2000, 2.0).is_none());
+        assert_eq!(
+            trend.forecast(2000, 2000, 2.0),
+            Some(Forecast::Estimating)
+        );
     }
 
     #[test]
@@ -159,10 +189,10 @@ mod tests {
         let mut trend = Trend::default();
         trend.observe(100, 1.0, None);
         trend.observe(125, 2.0, None);
-        assert!(trend.forecast(125, 125, 2.0).is_none());
+        assert_eq!(trend.forecast(125, 125, 2.0), Some(Forecast::Estimating));
         trend.observe(3000, 25.0, None);
         trend.observe(3500, 25.0, None);
-        assert!(trend.forecast(3500, 3500, 25.0).is_none());
+        assert_eq!(trend.forecast(3500, 3500, 25.0), Some(Forecast::Idle));
         trend.observe(4000, 100.0, None);
         assert!(trend.observe(4500, 0.0, None));
     }

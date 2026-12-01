@@ -130,7 +130,7 @@ describe('unified dashboard and menu bar settings', () => {
               usedPercent: 4,
               resetAt: '2026-11-06T12:00:00Z',
               pace: null,
-              members: [{ label: 'Antigravity · Gemini', remainingPercent: 96, resetAt: '2026-11-06T12:00:00Z', plan: null }],
+              members: [{ label: 'Antigravity · Gemini', remainingPercent: 96, resetAt: '2026-11-06T12:00:00Z', plan: null, forecast: 'lastsUntilReset' as const }],
             },
             {
               id: '3p-5h',
@@ -139,7 +139,7 @@ describe('unified dashboard and menu bar settings', () => {
               usedPercent: 60,
               resetAt: '2026-11-06T11:00:00Z',
               pace: null,
-              members: [{ label: 'Antigravity · Claude & GPT', remainingPercent: 40, resetAt: '2026-11-06T11:00:00Z', plan: null }],
+              members: [{ label: 'Antigravity · Claude & GPT', remainingPercent: 40, resetAt: '2026-11-06T11:00:00Z', plan: null, forecast: 'estimating' as const }],
             },
           ],
         },
@@ -160,6 +160,8 @@ describe('unified dashboard and menu bar settings', () => {
     expect(limitsText).toContain('92%');
     expect(host.querySelector('.limit-forecast')?.textContent).toContain('1h 10m');
     expect(host.querySelector('.limit-ring-item')?.getAttribute('aria-label')).toContain('Weekly: Limit in ~1h 10m at this pace');
+    expect([...host.querySelectorAll('.limit-forecast')].map(el => el.textContent)).toEqual(
+      expect.arrayContaining(['Lasts until reset', 'Estimating pace…']));
     expect(host.querySelectorAll('.limit-ring-item')).toHaveLength(3);
     expect(host.querySelectorAll('.limit-ring-inner-progress')).toHaveLength(1);
     const dualIcons = [...host.querySelectorAll('.limit-ring-logos.dual img')].map(img => img.getAttribute('src'));

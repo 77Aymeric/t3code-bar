@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { invoke } from '@tauri-apps/api/core';
 import { ManualConnections } from './ManualConnections';
 import { listen } from '@tauri-apps/api/event';
-import type { AppSnapshot, ConnectionState, LimitGroup, Metric, Period, Preview, Screen, Settings, ThreadItem, UsageReport } from './contracts';
+import type { AppSnapshot, ConnectionState, ForecastState, LimitGroup, Metric, Period, Preview, Screen, Settings, ThreadItem, UsageReport } from './contracts';
 import { compact, currency, duration, providerStyles, relative, until } from './format';
 import { costProviderDetail, footnotes, modelRows, sessions, slices, tokenProviderDetail, unpricedNote, usageProviderIcon, usageProviderLabel, visibleModels, modelToggleTitle, type Slice } from './usage-presentation';
 
@@ -582,7 +582,7 @@ type ConcentricQuotaItem = {
   key: string;
   icons: string[];
   name: string;
-  forecasts: { label: string; at: string }[];
+  forecasts: { label: string; at?: string | null; state?: ForecastState | null }[];
   primaryPercent: number;
   primaryResetAt: string | null;
   primaryLabel: string;
@@ -600,6 +600,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
     rowId: string;
     rowLabel: string;
     estimatedLimitAt?: string | null;
+    forecast?: ForecastState | null;
     remainingPercent: number;
     resetAt: string | null;
     weekly: boolean;
@@ -619,6 +620,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
             rowId: row.id,
             rowLabel: row.label,
             estimatedLimitAt: member.estimatedLimitAt,
+            forecast: member.forecast,
             remainingPercent: member.remainingPercent,
             resetAt: member.resetAt,
             weekly,
@@ -638,6 +640,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
           rowId: row.id,
           rowLabel: row.label,
           estimatedLimitAt: single?.estimatedLimitAt,
+          forecast: single?.forecast,
           remainingPercent: single ? single.remainingPercent : row.remainingPercent,
           resetAt: single ? single.resetAt : row.resetAt,
           weekly,
@@ -654,8 +657,8 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
     else buckets.set(bucketKey, [entry]);
   }
 
-  const forecasts = (entries: RawEntry[]) => entries.flatMap(entry =>
-    entry.estimatedLimitAt ? [{ label: entry.rowLabel, at: entry.estimatedLimitAt }] : []);
+  const forecasts = (entries: RawEntry[]) => entries.map(entry =>
+    ({ label: entry.rowLabel, at: entry.estimatedLimitAt, state: entry.forecast }));
   const items: ConcentricQuotaItem[] = [];
   for (const [bucketKey, list] of buckets) {
     const weeklyEntry = list.find(e => e.weekly) ?? null;
@@ -759,8 +762,20 @@ function CalendarIcon() {
   return <svg className="limit-meta-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="2" /><path d="M5.25 1.8v2.6M10.75 1.8v2.6M2.25 6.5h11.5" /></svg>;
 }
 
-function Forecast({ at, now }: { at?: string | null; now: number }) {
-  const text = quotaForecast(at, now);
+// A ring covers several windows: show the soonest limit, and only call the ring
+// safe when every window has a reading that supports it.
+function ringForecast(forecasts: ConcentricQuotaItem['forecasts'], now: number) {
+  const limit = forecasts.filter(f => f.at && Date.parse(f.at) > now)
+    .sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!))[0];
+  if (limit) return { label: limit.label, text: quotaForecast(limit.at, now) };
+  if (!forecasts.length || forecasts.some(f => !f.state)) return null;
+  const shown = (['estimating', 'lastsUntilReset', 'idle'] as const)
+    .map(state => forecasts.find(f => f.state === state)).find(Boolean)!;
+  return { label: shown.label, text: quotaForecast(null, now, shown.state) };
+}
+
+function Forecast({ at, state, now }: { at?: string | null; state?: ForecastState | null; now: number }) {
+  const text = quotaForecast(at, now, state);
   return text ? <small className="limit-forecast">{text}</small> : null;
 }
 
@@ -786,11 +801,10 @@ function Limits({ groups, snapshot, act, compact: compactView = false }: { group
           const sessionBlockedByWeekly = item.secondaryPercent != null && item.secondaryPercent <= 0;
           const primaryReset = shortResetDuration(item.primaryResetAt, nowMs);
           const secondaryReset = shortResetDuration(item.secondaryResetAt, nowMs);
-          const nextLimit = item.forecasts.filter(f => Date.parse(f.at) > nowMs)
-            .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
-          const estimate = nextLimit && quotaForecast(nextLimit.at, nowMs);
+          const forecast = ringForecast(item.forecasts, nowMs);
+          const estimate = forecast?.text;
           const tooltipParts = [
-            estimate && `${nextLimit.label}: ${estimate}`,
+            forecast && estimate && `${forecast.label}: ${estimate}`,
             item.name,
             `${item.primaryLabel}: ${item.primaryPercent}% left${sessionBlockedByWeekly ? ' (unavailable until weekly reset)' : ''}`,
             formatResetWithExact(item.primaryResetAt, nowMs),
@@ -859,11 +873,11 @@ function Limits({ groups, snapshot, act, compact: compactView = false }: { group
           const spoken = [`${memberName}: ${member.remainingPercent}% left${memberBlocked ? ' (unavailable until weekly reset)' : ''}`, reset, member.evenPaceLeft != null ? `${member.evenPaceLeft}% of the window left` : null, member.resetCredits ? `${member.resetCredits} reset ${member.resetCredits === 1 ? 'credit' : 'credits'} banked` : null].filter(Boolean).join(', ');
           return <div key={index} className={memberBlocked ? 'limit-member blocked' : undefined} title={spoken} aria-label={spoken}>
             <div className="limit-member-heading"><strong>{memberName}</strong><span>{member.remainingPercent}%</span>{resetDetail && <small>{resetDetail.replace('resets in ', '↻ ')}</small>}</div>
-            {!memberBlocked && <Forecast at={member.estimatedLimitAt} now={nowMs} />}
+            {!memberBlocked && <Forecast at={member.estimatedLimitAt} state={member.forecast} now={nowMs} />}
             <LimitBar left={member.remainingPercent} color={memberBlocked ? blockedBarColor : limitColor(member.remainingPercent)} even={member.evenPaceLeft} refill={member.resetAt ? member.refillPercent : 0} />
           </div>;
         })}</div> : single ? <>
-          {!rowBlockedByWeekly && <Forecast at={single.estimatedLimitAt} now={nowMs} />}
+          {!rowBlockedByWeekly && <Forecast at={single.estimatedLimitAt} state={single.forecast} now={nowMs} />}
           <LimitBar left={single.remainingPercent} color={rowBlockedByWeekly ? blockedBarColor : limitColor(single.remainingPercent)} even={single.evenPaceLeft} refill={single.resetAt ? single.refillPercent : 0} />
           {single.resetAt && <small className="limit-reset-line">{formatResetWithExact(single.resetAt, nowMs)}</small>}
         </> : <><LimitBar left={row.remainingPercent} color={color} />{row.resetAt && <small className="limit-reset-line">{formatResetWithExact(row.resetAt, nowMs)}</small>}</>}

@@ -62,7 +62,7 @@ This fork builds on top of `eliophan/t3code-bar` with a redesigned quota dashboa
 
 ### macOS (Apple Silicon · macOS 14+)
 
-1. Download **`T3.Code.Bar_2.0.0-alpha.3_aarch64.dmg`** from [**GitHub Releases**](https://github.com/77Aymeric/t3code-bar/releases/latest) *(signed & Apple-notarized — opens directly with no Gatekeeper warnings)*.
+1. Download **`T3.Code.Bar_2.0.0-alpha.4_aarch64.dmg`** from [**GitHub Releases**](https://github.com/77Aymeric/t3code-bar/releases/latest) *(signed & Apple-notarized — opens directly with no Gatekeeper warnings)*.
 2. Open the `.dmg` and drag **T3 Code Bar** into **`/Applications`**.
 3. Launch **T3 Code Bar** once.
 

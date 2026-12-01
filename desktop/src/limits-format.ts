@@ -1,3 +1,5 @@
+import type { ForecastState } from './contracts';
+
 export function limitColor(remaining: number): string {
   return remaining > 50 ? '#30d158' : remaining >= 20 ? '#ffd60a' : remaining >= 5 ? '#ff9f0a' : '#ff453a';
 }
@@ -39,7 +41,10 @@ export function limitsStaleness(checkedAt: string | null, now = Date.now()): str
   return `T3 Code last checked ${limitAgo(checkedAt, now)}. These numbers may be out of date. Open T3 Code to refresh them.`;
 }
 
-export function quotaForecast(at: string | null | undefined, now: number): string | null {
+const forecastLabels: Record<ForecastState, string> = { estimating: 'Estimating pace…', idle: 'No recent usage', lastsUntilReset: 'Lasts until reset' };
+
+export function quotaForecast(at: string | null | undefined, now: number, state?: ForecastState | null): string | null {
+  if (state) return forecastLabels[state];
   const remaining = at ? Date.parse(at) - now : NaN;
   if (!Number.isFinite(remaining) || remaining <= 0) return null;
   return remaining < 60000 ? 'Limit in <1m at this pace' : `Limit in ~${limitDuration(remaining)} at this pace`;

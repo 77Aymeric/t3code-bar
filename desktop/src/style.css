@@ -468,6 +468,7 @@ h2 small { font-size: var(--bar-font-10, 10px); margin-left: auto; color: #8b8b9
 .limit-ring-subpercent { font-size: var(--bar-font-9_5, 9.5px); font-weight: 500; color: rgba(255, 255, 255, .60); line-height: 1.05; font-variant-numeric: tabular-nums; }
 .limit-ring-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .limit-ring-name { font-size: var(--bar-font-13_5, 13.5px); font-weight: 650; color: #f5f5f7; line-height: 1.18; letter-spacing: -.01em; overflow-wrap: break-word; }
+.limit-forecast { font-size: var(--bar-font-11, 11px); color: rgba(255, 255, 255, .56); line-height: 1.2; font-variant-numeric: tabular-nums; }
 .limit-ring-time { display: inline-flex; align-items: center; gap: 5px; font-size: var(--bar-font-11, 11px); color: rgba(255, 255, 255, .74); line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .limit-ring-time.secondary, .limit-ring-time.muted { color: rgba(255, 255, 255, .56); }
 .limit-ring-time.blocked { color: rgba(255, 255, 255, .34); }
@@ -504,7 +505,7 @@ h2 small { font-size: var(--bar-font-10, 10px); margin-left: auto; color: #8b8b9
   :root:not(.linux-desktop) .limit-ring-inner-track { stroke: rgba(0, 0, 0, .08); }
   :root:not(.linux-desktop) .limit-ring-percent, :root:not(.linux-desktop) .limit-ring-name { color: #1c1c1e; }
   :root:not(.linux-desktop) .limit-ring-percent.blocked { color: rgba(28, 28, 30, .36); }
-  :root:not(.linux-desktop) .limit-ring-subpercent, :root:not(.linux-desktop) .limit-ring-time { color: rgba(28, 28, 30, .68); }
+  :root:not(.linux-desktop) .limit-forecast, :root:not(.linux-desktop) .limit-ring-subpercent, :root:not(.linux-desktop) .limit-ring-time { color: rgba(28, 28, 30, .68); }
   :root:not(.linux-desktop) .limit-ring-time.secondary, :root:not(.linux-desktop) .limit-ring-time.muted { color: rgba(28, 28, 30, .54); }
   :root:not(.linux-desktop) .limit-ring-time.blocked { color: rgba(28, 28, 30, .34); }
   :root:not(.linux-desktop) .task-heading-toggle:hover:not(:disabled) { background: rgba(0, 0, 0, .05); }

@@ -531,7 +531,17 @@ fn report_limits(
                         .members
                         .into_iter()
                         .map(|m| {
-                            let estimated_limit_at = trends.forecast(&m.account, &m.window, now);
+                            use quota_trends::Forecast;
+                            let (forecast, estimated_limit_at) =
+                                match trends.forecast(&m.account, &m.window, now) {
+                                    Some(Forecast::Estimating) => (Some("estimating"), None),
+                                    Some(Forecast::Idle) => (Some("idle"), None),
+                                    Some(Forecast::LastsUntilReset) => {
+                                        (Some("lastsUntilReset"), None)
+                                    }
+                                    Some(Forecast::LimitAt(at)) => (None, Some(at)),
+                                    None => (None, None),
+                                };
                             let label = m
                                 .account
                                 .display_name
@@ -542,6 +552,7 @@ fn report_limits(
                                 "label": label,
                                 "remainingPercent": m.window.left_percent(),
                                 "estimatedLimitAt": estimated_limit_at,
+                                "forecast": forecast,
                                 "accountId": m.account.id,
                                 "resetAt": m.window.resets_at.map(|x| x.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
                                 "durationMins": m.window.duration_mins,

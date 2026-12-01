@@ -4,9 +4,11 @@ This log records user-visible changes. GitHub releases contain package downloads
 
 ## Unreleased
 
+## 2.0.0-alpha.4 (community fork) — 2026-12-02
+
 ### Added
 
-- Estimate time to a quota limit from recent consumption and send a desktop notification when a new reading confirms a reset.
+- Estimate time to a quota limit from recent consumption and send a desktop notification when a new reading confirms a reset. Each quota also says when the pace is still being measured, when usage has not moved, or when the window resets before the limit.
 
 - Show provider quota percentages beside the thread inbox and offer Minimal, Quotas, and Complete macOS menu-bar modes with per-window selection.
 - Decode HTTP `quotaAccounts` from T3 Code's `usageLimitSources`, show account labels and exact reset times, and prioritize urgent tasks first.
