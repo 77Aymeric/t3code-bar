@@ -38,7 +38,7 @@ An enhanced macOS & Linux menu bar companion for [T3 Code](https://github.com/pi
 3. Launch it once — if macOS shows a Gatekeeper prompt on an unnotarized build, run:
 
 ```sh
-xattr -cr "/Applications/T3 Code Bar Tauri.app"
+xattr -cr "/Applications/T3 Code Bar.app"
 ```
 
 (or open **System Settings → Privacy & Security → Open Anyway**).
