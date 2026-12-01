@@ -115,7 +115,7 @@ describe('unified dashboard and menu bar settings', () => {
               usedPercent: 8,
               resetAt: '2026-11-12T21:08:00Z',
               pace: null,
-              members: [{ label: 'codex-local', remainingPercent: 92, resetAt: '2026-11-12T21:08:00Z', plan: null }],
+              members: [{ label: 'codex-local', remainingPercent: 92, estimatedLimitAt: '2026-11-06T10:18:00Z', resetAt: '2026-11-12T21:08:00Z', plan: null }],
             },
           ],
         },
@@ -158,6 +158,8 @@ describe('unified dashboard and menu bar settings', () => {
     expect(limitsText).toContain('Gemini');
     expect(limitsText).toContain('Claude & GPT');
     expect(limitsText).toContain('92%');
+    expect(host.querySelector('.limit-forecast')?.textContent).toContain('1h 10m');
+    expect(host.querySelector('.limit-ring-item')?.getAttribute('aria-label')).toContain('Weekly: Limit in ~1h 10m at this pace');
     expect(host.querySelectorAll('.limit-ring-item')).toHaveLength(3);
     expect(host.querySelectorAll('.limit-ring-inner-progress')).toHaveLength(1);
     const dualIcons = [...host.querySelectorAll('.limit-ring-logos.dual img')].map(img => img.getAttribute('src'));

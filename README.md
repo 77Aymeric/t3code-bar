@@ -52,7 +52,8 @@ This fork builds on top of `eliophan/t3code-bar` with a redesigned quota dashboa
 - Track running and attention-needed T3 Code threads and jump straight to them in one click.
 - Hover over any thread to preview the latest assistant reply.
 - View estimated cost, token usage, and provider limits across local and remote T3 Code environments.
-- Desktop notifications when threads finish or need approval/input.
+- Check when a quota is likely to run out at your recent pace, alongside its scheduled reset. Bar uses up to an hour of local observations gathered while it runs. It needs at least five minutes of fresh readings and measurable consumption. The dashboard shows the earliest projected limit before a reset.
+- Desktop notifications when threads finish or need approval/input, and when a fresh reading confirms a quota reset. The existing Notifications switch controls these alerts.
 - Works with **any standard T3 Code installation** — no custom T3 Code build required.
 
 ---

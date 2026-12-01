@@ -18,6 +18,7 @@ use platform_linux as platform;
 use platform_macos as platform;
 
 mod favicons;
+mod quota_trends;
 mod tray_status;
 mod updater_adapter;
 mod updates;
@@ -285,6 +286,7 @@ struct RuntimeState {
     connection_gate: tokio::sync::Mutex<()>,
     thread_busy: std::sync::atomic::AtomicBool,
     usage_busy: std::sync::atomic::AtomicBool,
+    quota_trends: Mutex<quota_trends::QuotaTrends>,
     limits_busy: std::sync::atomic::AtomicBool,
 }
 type SharedState = Arc<RuntimeState>;
@@ -502,7 +504,12 @@ fn report_usage(r: usage::UsageReport, timezone: Tz) -> UsageReport {
         notices: r.notices,
     }
 }
-fn report_limits(s: limits::LimitsSnapshot, now: DateTime<Utc>, read_failed: bool) -> LimitsReport {
+fn report_limits(
+    s: limits::LimitsSnapshot,
+    now: DateTime<Utc>,
+    read_failed: bool,
+    trends: &quota_trends::QuotaTrends,
+) -> LimitsReport {
     let groups = s
         .groups(now)
         .into_iter()
@@ -524,6 +531,7 @@ fn report_limits(s: limits::LimitsSnapshot, now: DateTime<Utc>, read_failed: boo
                         .members
                         .into_iter()
                         .map(|m| {
+                            let estimated_limit_at = trends.forecast(&m.account, &m.window, now);
                             let label = m
                                 .account
                                 .display_name
@@ -533,6 +541,8 @@ fn report_limits(s: limits::LimitsSnapshot, now: DateTime<Utc>, read_failed: boo
                             json!({
                                 "label": label,
                                 "remainingPercent": m.window.left_percent(),
+                                "estimatedLimitAt": estimated_limit_at,
+                                "accountId": m.account.id,
                                 "resetAt": m.window.resets_at.map(|x| x.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
                                 "durationMins": m.window.duration_mins,
                                 "plan": m.account.plan,
@@ -631,6 +641,13 @@ fn environment_access(routes: &[Route]) -> EnvironmentAccess {
 }
 
 fn view_snapshot(state: &RuntimeState) -> Result<AppSnapshot, String> {
+    snapshot_with_quota_updates(state, None)
+}
+
+fn snapshot_with_quota_updates(
+    state: &RuntimeState,
+    reset_alerts: Option<&mut Vec<String>>,
+) -> Result<AppSnapshot, String> {
     let view = state.view.lock().map_err(|_| "view unavailable")?.clone();
     let hub = state.hub.lock().map_err(|_| "environments unavailable")?;
     let mut snapshot = state
@@ -793,18 +810,34 @@ fn view_snapshot(state: &RuntimeState) -> Result<AppSnapshot, String> {
             _ => None,
         })
         .collect();
-    snapshot.limits = (!limits_values.is_empty()).then(|| {
-        report_limits(
-            limits::merge_contributions(&limits_values, hub.selection()),
-            now(state),
-            selected_sources.iter().any(|s| {
-                !matches!(
-                    s.snapshot.as_ref().map(|snapshot| &snapshot.limits),
-                    Some(Section::Ready { .. })
-                )
-            }),
-        )
-    });
+    if !limits_values.is_empty() {
+        let limits = limits::merge_contributions(&limits_values, hub.selection());
+        let read_failed = selected_sources.iter().any(|source| !matches!(
+            source.snapshot.as_ref().map(|s| &s.limits), Some(Section::Ready { .. })
+        ));
+        let mut trends = state.quota_trends.lock().map_err(|_| "quota history unavailable")?;
+        let now = now(state);
+        if let Some(alerts) = reset_alerts {
+            let fresh;
+            let observed = if read_failed {
+                let ready = selected.iter().filter_map(|source| match &source.limits {
+                    Section::Ready { value, .. } => Some(value.clone()),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                fresh = limits::merge_contributions(&ready, hub.selection());
+                &fresh
+            } else {
+                &limits
+            };
+            let resets = trends.observe(observed, now);
+            if !hub.settings().notifications_muted && (!state.fixture || state.fixture_notifications) {
+                alerts.extend(resets);
+            }
+        }
+        snapshot.limits = Some(report_limits(limits, now, read_failed, &trends));
+    } else {
+        snapshot.limits = None;
+    }
     if let Some(window) = view
         .usage_window
         .as_ref()
@@ -847,7 +880,18 @@ fn emit_snapshot(app: &tauri::AppHandle, state: &RuntimeState) {
             eprintln!("Cannot save environment cache: {error}");
         }
     }
-    if let Ok(snapshot) = view_snapshot(state) {
+    let mut resets = Vec::new();
+    let snapshot = snapshot_with_quota_updates(state, Some(&mut resets));
+    if !resets.is_empty() {
+        use tauri_plugin_notification::NotificationExt;
+        let notification = app.notification().builder().title("Quota reset").body(resets.join("\n"));
+        #[cfg(target_os = "macos")]
+        let notification = notification.sound("NSUserNotificationDefaultSoundName");
+        if let Err(error) = notification.show() {
+            record("notification_error", json!({"error":error.to_string()}));
+        }
+    }
+    if let Ok(snapshot) = snapshot {
         let rows = state
             .hub
             .lock()
@@ -2156,7 +2200,7 @@ fn poller(app: tauri::AppHandle, state: SharedState) {
             refresh_limits(
                 &app,
                 &state,
-                tick == 0
+                tick.is_multiple_of(60)
                     || (tick.is_multiple_of(5)
                         && VISIBLE.load(std::sync::atomic::Ordering::Acquire)),
             );
@@ -3445,6 +3489,7 @@ fn main() {
         connection_gate: tokio::sync::Mutex::new(()),
         thread_busy: Default::default(),
         usage_busy: Default::default(),
+        quota_trends: Default::default(),
         limits_busy: Default::default(),
     });
     let builder = tauri::Builder::default()
@@ -3835,6 +3880,7 @@ mod tests {
             connection_gate: tokio::sync::Mutex::new(()),
             thread_busy: Default::default(),
             usage_busy: Default::default(),
+            quota_trends: Default::default(),
             limits_busy: Default::default(),
         });
         assert_eq!(view_snapshot(&state).unwrap().cloud_status, "signedOut");
@@ -4111,6 +4157,7 @@ while True:
             connection_gate: tokio::sync::Mutex::new(()),
             thread_busy: Default::default(),
             usage_busy: Default::default(),
+            quota_trends: Default::default(),
             limits_busy: Default::default(),
         })
     }

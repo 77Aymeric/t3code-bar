@@ -38,3 +38,9 @@ export function limitsStaleness(checkedAt: string | null, now = Date.now()): str
   if (!checkedAt || now - Date.parse(checkedAt) <= 1800000 || !Number.isFinite(Date.parse(checkedAt))) return null;
   return `T3 Code last checked ${limitAgo(checkedAt, now)}. These numbers may be out of date. Open T3 Code to refresh them.`;
 }
+
+export function quotaForecast(at: string | null | undefined, now: number): string | null {
+  const remaining = at ? Date.parse(at) - now : NaN;
+  if (!Number.isFinite(remaining) || remaining <= 0) return null;
+  return remaining < 60000 ? 'Limit in <1m at this pace' : `Limit in ~${limitDuration(remaining)} at this pace`;
+}

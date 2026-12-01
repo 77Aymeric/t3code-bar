@@ -1,6 +1,6 @@
 import { chartModel, nearestColumn } from './chart';
 import { resolveProvider, uniqueProviders, statusIcons } from './providers';
-import { limitAgo, limitColor, limitReset, limitResetExact, limitsStaleness } from './limits-format';
+import { limitAgo, limitColor, quotaForecast, limitReset, limitResetExact, limitsStaleness } from './limits-format';
 import { ProjectBadge } from './ProjectBadge';
 import { EnvironmentMachineIcon } from './EnvironmentMachineIcon';
 import { MiddleText } from './middle-text';
@@ -582,6 +582,7 @@ type ConcentricQuotaItem = {
   key: string;
   icons: string[];
   name: string;
+  forecasts: { label: string; at: string }[];
   primaryPercent: number;
   primaryResetAt: string | null;
   primaryLabel: string;
@@ -598,6 +599,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
     name: string;
     rowId: string;
     rowLabel: string;
+    estimatedLimitAt?: string | null;
     remainingPercent: number;
     resetAt: string | null;
     weekly: boolean;
@@ -610,12 +612,13 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
         row.members.forEach((member, index) => {
           const name = cleanQuotaDisplayName(member.label, group.driver);
           entries.push({
-            key: `${group.driver}:${name.toLowerCase()}:${index}`,
+            key: member.accountId ?? `${name.toLowerCase()}:${index}`,
             driver: group.driver,
             rawLabel: `${group.label} ${member.label}`,
             name,
             rowId: row.id,
             rowLabel: row.label,
+            estimatedLimitAt: member.estimatedLimitAt,
             remainingPercent: member.remainingPercent,
             resetAt: member.resetAt,
             weekly,
@@ -628,12 +631,13 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
           : group.label;
         const name = cleanQuotaDisplayName(rawSource, group.driver);
         entries.push({
-          key: `${group.driver}:${name.toLowerCase()}`,
+          key: single?.accountId ?? name.toLowerCase(),
           driver: group.driver,
           rawLabel: `${group.label} ${single?.label ?? ''}`.trim(),
           name,
           rowId: row.id,
           rowLabel: row.label,
+          estimatedLimitAt: single?.estimatedLimitAt,
           remainingPercent: single ? single.remainingPercent : row.remainingPercent,
           resetAt: single ? single.resetAt : row.resetAt,
           weekly,
@@ -644,12 +648,14 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
 
   const buckets = new Map<string, RawEntry[]>();
   for (const entry of entries) {
-    const bucketKey = `${entry.driver.toLowerCase()}::${entry.name.toLowerCase()}`;
+    const bucketKey = `${entry.driver.toLowerCase()}::${entry.key}`;
     const list = buckets.get(bucketKey);
     if (list) list.push(entry);
     else buckets.set(bucketKey, [entry]);
   }
 
+  const forecasts = (entries: RawEntry[]) => entries.flatMap(entry =>
+    entry.estimatedLimitAt ? [{ label: entry.rowLabel, at: entry.estimatedLimitAt }] : []);
   const items: ConcentricQuotaItem[] = [];
   for (const [bucketKey, list] of buckets) {
     const weeklyEntry = list.find(e => e.weekly) ?? null;
@@ -657,6 +663,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
     if (sessionEntry && weeklyEntry) {
       items.push({
         key: bucketKey,
+        forecasts: weeklyEntry.remainingPercent > 0 && sessionEntry.remainingPercent > 0 ? forecasts([sessionEntry, weeklyEntry]) : [],
         icons: resolveRingIcons(sessionEntry.driver, sessionEntry.name, sessionEntry.rawLabel),
         name: sessionEntry.name,
         primaryPercent: sessionEntry.remainingPercent,
@@ -670,6 +677,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
         if (extra === sessionEntry || extra === weeklyEntry) continue;
         items.push({
           key: `${bucketKey}:${extra.rowId}`,
+          forecasts: forecasts([extra]),
           icons: resolveRingIcons(extra.driver, extra.name, extra.rawLabel),
           name: `${extra.name} · ${extra.rowLabel}`,
           primaryPercent: extra.remainingPercent,
@@ -684,6 +692,7 @@ function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
       for (const entry of list) {
         items.push({
           key: `${bucketKey}:${entry.rowId}`,
+          forecasts: forecasts([entry]),
           icons: resolveRingIcons(entry.driver, entry.name, entry.rawLabel),
           name: list.length > 1 ? `${entry.name} · ${entry.rowLabel}` : entry.name,
           primaryPercent: entry.remainingPercent,
@@ -750,6 +759,11 @@ function CalendarIcon() {
   return <svg className="limit-meta-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="2" /><path d="M5.25 1.8v2.6M10.75 1.8v2.6M2.25 6.5h11.5" /></svg>;
 }
 
+function Forecast({ at, now }: { at?: string | null; now: number }) {
+  const text = quotaForecast(at, now);
+  return text ? <small className="limit-forecast">{text}</small> : null;
+}
+
 function LimitBar({ left, color, even, refill = 0 }: { left: number; color: string; even?: number | null; refill?: number }) {
   return <div className="limit-track" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, left))}%`, background: color }} />{refill > 0 && <i className="limit-refill" style={{ width: `${Math.max(0, Math.min(100 - left, refill))}%`, color }} />}{even != null && <i className="limit-pace" style={{ left: `clamp(3px, ${even}%, calc(100% - 3px))` }} />}</div>;
 }
@@ -772,7 +786,11 @@ function Limits({ groups, snapshot, act, compact: compactView = false }: { group
           const sessionBlockedByWeekly = item.secondaryPercent != null && item.secondaryPercent <= 0;
           const primaryReset = shortResetDuration(item.primaryResetAt, nowMs);
           const secondaryReset = shortResetDuration(item.secondaryResetAt, nowMs);
+          const nextLimit = item.forecasts.filter(f => Date.parse(f.at) > nowMs)
+            .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+          const estimate = nextLimit && quotaForecast(nextLimit.at, nowMs);
           const tooltipParts = [
+            estimate && `${nextLimit.label}: ${estimate}`,
             item.name,
             `${item.primaryLabel}: ${item.primaryPercent}% left${sessionBlockedByWeekly ? ' (unavailable until weekly reset)' : ''}`,
             formatResetWithExact(item.primaryResetAt, nowMs),
@@ -783,6 +801,7 @@ function Limits({ groups, snapshot, act, compact: compactView = false }: { group
             <ConcentricLimitRing icons={item.icons} primaryPercent={item.primaryPercent} secondaryPercent={item.secondaryPercent} />
             <div className="limit-ring-info">
               <strong className="limit-ring-name">{item.name}</strong>
+              {estimate && <small className="limit-forecast">{estimate}</small>}
               {primaryReset ? <span className={`limit-ring-time${sessionBlockedByWeekly ? ' blocked' : ''}`}><ClockIcon />{primaryReset}</span> : <span className={`limit-ring-time muted${sessionBlockedByWeekly ? ' blocked' : ''}`}>{item.primaryLabel}</span>}
               {item.secondaryPercent != null && secondaryReset && <span className="limit-ring-time secondary"><CalendarIcon />{secondaryReset}</span>}
             </div>
@@ -840,9 +859,11 @@ function Limits({ groups, snapshot, act, compact: compactView = false }: { group
           const spoken = [`${memberName}: ${member.remainingPercent}% left${memberBlocked ? ' (unavailable until weekly reset)' : ''}`, reset, member.evenPaceLeft != null ? `${member.evenPaceLeft}% of the window left` : null, member.resetCredits ? `${member.resetCredits} reset ${member.resetCredits === 1 ? 'credit' : 'credits'} banked` : null].filter(Boolean).join(', ');
           return <div key={index} className={memberBlocked ? 'limit-member blocked' : undefined} title={spoken} aria-label={spoken}>
             <div className="limit-member-heading"><strong>{memberName}</strong><span>{member.remainingPercent}%</span>{resetDetail && <small>{resetDetail.replace('resets in ', '↻ ')}</small>}</div>
+            {!memberBlocked && <Forecast at={member.estimatedLimitAt} now={nowMs} />}
             <LimitBar left={member.remainingPercent} color={memberBlocked ? blockedBarColor : limitColor(member.remainingPercent)} even={member.evenPaceLeft} refill={member.resetAt ? member.refillPercent : 0} />
           </div>;
         })}</div> : single ? <>
+          {!rowBlockedByWeekly && <Forecast at={single.estimatedLimitAt} now={nowMs} />}
           <LimitBar left={single.remainingPercent} color={rowBlockedByWeekly ? blockedBarColor : limitColor(single.remainingPercent)} even={single.evenPaceLeft} refill={single.resetAt ? single.refillPercent : 0} />
           {single.resetAt && <small className="limit-reset-line">{formatResetWithExact(single.resetAt, nowMs)}</small>}
         </> : <><LimitBar left={row.remainingPercent} color={color} />{row.resetAt && <small className="limit-reset-line">{formatResetWithExact(row.resetAt, nowMs)}</small>}</>}
