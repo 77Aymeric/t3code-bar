@@ -67,11 +67,46 @@ fn pairing_code_shape_matches_t3_code_and_bearer_tokens_pass_through() {
     assert!(!is_pairing_code("ABCD2345EFG0"));
     assert!(!is_pairing_code("eyJhbGciOiJIUzI1NiJ9"));
     runtime().block_on(async {
-        let token = LoopbackTransport
-            .exchange_pairing(1, "existing-access-token")
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("POST /oauth/token ") {
+                    if req.contains("long-bootstrap-pairing-token") {
+                        let body = r#"{"token_type":"Bearer","access_token":"exchanged-access-token","expires_in":3600}"#;
+                        let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                        stream.write_all(resp.as_bytes()).unwrap();
+                    } else {
+                        let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        stream.write_all(resp.as_bytes()).unwrap();
+                    }
+                } else if req.starts_with("POST /api/auth/websocket-ticket/rpc ")
+                    && req.contains("Authorization: Bearer existing-long-bearer-access-token")
+                {
+                    let body = r#"{"ticket":"ws-ticket","expiresAt":"2099-01-01T00:00:00Z"}"#;
+                    let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    stream.write_all(resp.as_bytes()).unwrap();
+                } else {
+                    let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            }
+        });
+        let exchanged = LoopbackTransport
+            .exchange_pairing(port, "long-bootstrap-pairing-token")
             .await
             .unwrap();
-        assert_eq!(token, "existing-access-token");
+        assert_eq!(exchanged, "exchanged-access-token");
+        let token = LoopbackTransport
+            .exchange_pairing(port, "existing-long-bearer-access-token")
+            .await
+            .unwrap();
+        assert_eq!(token, "existing-long-bearer-access-token");
+        server.join().unwrap();
     });
 }
 

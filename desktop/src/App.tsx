@@ -157,7 +157,7 @@ export function App() {
   return <div ref={root} className="app" onClick={() => setContext(null)}>
     {error && <div className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError(null)}>×</button></div>}
     {!snapshot ? <Empty title={error ? 'Could not load T3 Code Bar' : 'Reading T3 Code data…'}><button onClick={() => { void invoke<AppSnapshot>('get_snapshot').then(setSnapshot).catch(e => setError(String(e))); }}>Retry</button></Empty>
-    : !hasThreadAccess ? <div className="onboarding"><h1>Connect to T3 Code</h1><Notice>Paste a pairing code (or full pairing link) from T3 Code. For this Mac, the code alone is enough.</Notice><PairingLinkConnection act={act} /></div>
+    : !hasThreadAccess ? <div className="onboarding"><h1>Connect to T3 Code</h1><Notice>Paste a pairing code (or full pairing link) from T3 Code. For this Mac, the code alone is enough.</Notice>{snapshot.localConnection.status === 'failed' && snapshot.localConnection.message && <Notice warning>{snapshot.localConnection.message}</Notice>}<PairingLinkConnection act={act} /></div>
     : screen === 'settings' ? <><header><button aria-label={connectionSettings ? 'Back to settings' : 'Back to threads'} onClick={() => connectionSettings ? setConnectionSettings(false) : setScreen('threads')}><Chevron /></button><strong>{connectionSettings ? 'Local connection' : 'Settings'}</strong></header>{connectionSettings ? <LocalConnectionSettings snapshot={snapshot} act={act} /> : <SettingsPage snapshot={snapshot} act={act} onManageConnection={() => setConnectionSettings(true)} />}</>
     : screen === 'threads' ? (() => {
       const nowMs = Date.parse(snapshot.now);

@@ -98,10 +98,21 @@ fn local_pairing_input(port: u16, input: &str) -> Result<String, ConnectionError
     }
     let fields: Vec<_> =
         url::form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes()).collect();
-    if fields.len() != 1 || fields[0].0 != "token" || !is_pairing_code(&fields[0].1) {
+    if fields.len() != 1 || fields[0].0 != "token" {
         return Err(ConnectionError::InvalidPairingLink);
     }
-    Ok(fields[0].1.to_ascii_uppercase())
+    let raw = fields[0].1.trim();
+    if is_pairing_code(raw) {
+        Ok(raw.to_ascii_uppercase())
+    } else if raw.len() >= 24
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        Ok(raw.to_owned())
+    } else {
+        Err(ConnectionError::InvalidPairingLink)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -969,16 +980,23 @@ async fn read_body(
 impl LiveTransport for LoopbackTransport {
     async fn exchange_pairing(&self, port: u16, token: &str) -> Result<String, ConnectionError> {
         let token = token.trim();
-        if !is_pairing_code(token) {
+        let is_short_code = is_pairing_code(token);
+        let is_long_candidate = !is_short_code && token.len() >= 24;
+        if !is_short_code && !is_long_candidate {
             return Ok(token.to_owned());
         }
+        let subject_token = if is_short_code {
+            token.to_ascii_uppercase()
+        } else {
+            token.to_owned()
+        };
         let mut stream = open(port).await?;
         let form = url::form_urlencoded::Serializer::new(String::new())
             .append_pair(
                 "grant_type",
                 "urn:ietf:params:oauth:grant-type:token-exchange",
             )
-            .append_pair("subject_token", &token.to_ascii_uppercase())
+            .append_pair("subject_token", &subject_token)
             .append_pair(
                 "subject_token_type",
                 "urn:t3:params:oauth:token-type:environment-bootstrap",
@@ -1005,7 +1023,12 @@ impl LiveTransport for LoopbackTransport {
         let body = read_body(&mut stream, &h, body).await?;
         match status {
             200 => (),
-            400..=403 => return Err(ConnectionError::PairingRejected),
+            400..=403 => {
+                if is_long_candidate && self.ticket(port, token).await.is_ok() {
+                    return Ok(token.to_owned());
+                }
+                return Err(ConnectionError::PairingRejected);
+            }
             300..=499 => return Err(ConnectionError::Protocol),
             _ => return Err(ConnectionError::Transport),
         }
