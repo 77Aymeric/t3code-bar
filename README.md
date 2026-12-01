@@ -33,7 +33,7 @@ An enhanced macOS & Linux menu bar companion for [T3 Code](https://github.com/pi
 
 ### macOS (Apple Silicon · macOS 14+)
 
-1. Download the latest `.dmg` from **GitHub Releases** (signed & Apple-notarized — no Gatekeeper warnings).
+1. Download the latest `.dmg` from [**GitHub Releases**](https://github.com/77Aymeric/t3code-bar/releases/latest) (signed & Apple-notarized — no Gatekeeper warnings).
 2. Drag **T3 Code Bar** into `/Applications` and launch it.
 
 ### Build from source (macOS & Linux)
