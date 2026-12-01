@@ -33,15 +33,8 @@ An enhanced macOS & Linux menu bar companion for [T3 Code](https://github.com/pi
 
 ### macOS (Apple Silicon · macOS 14+)
 
-1. Download the latest `.dmg` (or `.app.zip`) from **GitHub Releases**.
-2. Drag **T3 Code Bar** into `/Applications`.
-3. Launch it once — if macOS shows a Gatekeeper prompt on an unnotarized build, run:
-
-```sh
-xattr -cr "/Applications/T3 Code Bar.app"
-```
-
-(or open **System Settings → Privacy & Security → Open Anyway**).
+1. Download the latest `.dmg` from **GitHub Releases** (signed & Apple-notarized — no Gatekeeper warnings).
+2. Drag **T3 Code Bar** into `/Applications` and launch it.
 
 ### Build from source (macOS & Linux)
 
