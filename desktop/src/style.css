@@ -104,8 +104,11 @@ h2 small { font-size: var(--bar-font-10, 10px); margin-left: auto; color: #8b8b9
 .notice, .footnote { color: #8b8b94; font-size: var(--bar-font-11, 11px); line-height: var(--bar-font-16, 16px); margin: 6px 0 10px; overflow-wrap: anywhere; }.warning { color: #fbbf24; }
 .empty { padding: 24px 10px; text-align: center; color: #a1a1aa; font-size: var(--bar-font-12, 12px); }.empty strong { font-weight: 500; }.empty p { color: #8b8b94; font-size: var(--bar-font-11, 11px); line-height: var(--bar-font-17, 17px); margin-bottom: 0; }
 .stale { opacity: .45; }.onboarding { padding: 16px; }.onboarding h1 { margin-bottom: 12px; }
-.connection input { width: 100%; }.connection form { display: flex; flex-direction: column; gap: 8px; }.connection-actions { display: flex; gap: 6px; }.connection-actions button { font-size: var(--bar-font-10, 10px); padding: 6px; }.connection-actions button:last-child { flex: 1; }
-.pairing-help { color: var(--linux-muted, #a3a3a3); font-size: var(--bar-font-11, 11px); line-height: var(--bar-font-17, 17px); }
+.connection input { width: 100%; color: #f5f5f7; }
+.connection input::placeholder { color: rgba(245, 245, 247, .48); }
+.connection form { display: flex; flex-direction: column; gap: 8px; }.connection-actions { display: flex; gap: 6px; }.connection-actions button { font-size: var(--bar-font-10, 10px); padding: 6px; }.connection-actions button:last-child { flex: 1; }
+.pairing-help { color: var(--linux-muted, rgba(245, 245, 247, .74)); font-size: var(--bar-font-11, 11px); line-height: var(--bar-font-17, 17px); }
+.pairing-help strong { color: #f5f5f7; font-weight: 600; }
 .pairing-help ol { margin: 0; padding-left: 18px; }.pairing-help li + li { margin-top: 4px; }.pairing-help p { margin: 8px 0 0; }
 .text-button { border: 0; padding: 0; color: #a5b4fc; background: none; text-align: left; }.text-button:hover { background: none; color: #d0d6ff; }.subtle { color: #a1a1aa; margin-top: 12px; }
 .settings { padding: 0 16px 14px; max-height: 516px; }.version { color: #8b8b94; margin-left: auto; font-size: var(--bar-font-10, 10px); }.toggle { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 38px; font-size: var(--bar-font-11_5, 11.5px); line-height: var(--bar-font-16, 16px); }.settings section { padding: 14px 0; margin: 0; border-top: 1px solid #191919; }
@@ -509,7 +512,13 @@ h2 small { font-size: var(--bar-font-10, 10px); margin-left: auto; color: #8b8b9
   :root:not(.linux-desktop) .task-heading-meta { color: rgba(28, 28, 30, .58); }
   :root:not(.linux-desktop) button { color: #1c1c1e; background: rgba(0, 0, 0, .05); border-color: rgba(0, 0, 0, .10); }
   :root:not(.linux-desktop) button:hover:not(:disabled) { background: rgba(0, 0, 0, .09); border-color: rgba(0, 0, 0, .16); }
-  :root:not(.linux-desktop) input, :root:not(.linux-desktop) .menu-bar-mode select, :root:not(.linux-desktop) .environment-picker select { color: #1c1c1e; background: rgba(255, 255, 255, .52); border-color: rgba(0, 0, 0, .14); }
+  :root:not(.linux-desktop) input, :root:not(.linux-desktop) .connection input, :root:not(.linux-desktop) .menu-bar-mode select, :root:not(.linux-desktop) .environment-picker select { color: #1c1c1e; background: rgba(255, 255, 255, .82); border-color: rgba(0, 0, 0, .18); }
+  :root:not(.linux-desktop) input::placeholder, :root:not(.linux-desktop) .connection input::placeholder { color: rgba(28, 28, 30, .48); }
+  :root:not(.linux-desktop) .onboarding h1 { color: #1c1c1e; }
+  :root:not(.linux-desktop) .pairing-help { color: rgba(28, 28, 30, .78); }
+  :root:not(.linux-desktop) .pairing-help strong { color: #1c1c1e; }
+  :root:not(.linux-desktop) button.primary-button { color: #ffffff; background: #0a84ff; border-color: #0a84ff; }
+  :root:not(.linux-desktop) button.primary-button:hover:not(:disabled) { color: #ffffff; background: #0071e3; border-color: #0071e3; }
   :root:not(.linux-desktop) .threads { --thread-foreground: #1c1c1e; --thread-secondary: rgba(28, 28, 30, .62); --thread-hover: rgba(0, 0, 0, .06); --thread-active: rgba(0, 0, 0, .10); }
   :root:not(.linux-desktop) .thread-title, :root:not(.linux-desktop) .thread-wrapper[data-status='Done'] .thread-title { color: #1c1c1e; }
   :root:not(.linux-desktop) .project-badge { background: rgba(0, 0, 0, .07); color: #3a3a40; }

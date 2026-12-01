@@ -157,7 +157,7 @@ export function App() {
   return <div ref={root} className="app" onClick={() => setContext(null)}>
     {error && <div className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError(null)}>×</button></div>}
     {!snapshot ? <Empty title={error ? 'Could not load T3 Code Bar' : 'Reading T3 Code data…'}><button onClick={() => { void invoke<AppSnapshot>('get_snapshot').then(setSnapshot).catch(e => setError(String(e))); }}>Retry</button></Empty>
-    : !hasThreadAccess ? <div className="onboarding"><h1>Connect to T3 Code</h1><Notice>Paste a pairing link from the environment you want to connect. It can be on this computer or another machine.</Notice><PairingLinkConnection act={act} /></div>
+    : !hasThreadAccess ? <div className="onboarding"><h1>Connect to T3 Code</h1><Notice>Paste a pairing code (or full pairing link) from T3 Code. For this Mac, the code alone is enough.</Notice><PairingLinkConnection act={act} /></div>
     : screen === 'settings' ? <><header><button aria-label={connectionSettings ? 'Back to settings' : 'Back to threads'} onClick={() => connectionSettings ? setConnectionSettings(false) : setScreen('threads')}><Chevron /></button><strong>{connectionSettings ? 'Local connection' : 'Settings'}</strong></header>{connectionSettings ? <LocalConnectionSettings snapshot={snapshot} act={act} /> : <SettingsPage snapshot={snapshot} act={act} onManageConnection={() => setConnectionSettings(true)} />}</>
     : screen === 'threads' ? (() => {
       const nowMs = Date.parse(snapshot.now);
@@ -247,8 +247,8 @@ function PairingLinkConnection({ act }: { act: Act }) {
     setPending(true);
     void act('connect_pairing_link', { link: input }).finally(() => setPending(false));
   }}>
-    <div id="pairing-link-help" className="pairing-help"><ol><li>In the target T3 Code environment, open <strong>Settings → Sharing &amp; access</strong>.</li><li>Under <strong>Authorized clients</strong>, choose <strong>Create link</strong> with read-only permissions.</li><li>Choose <strong>Copy link</strong>, then paste it here.</li></ol></div>
-    <label className="sr-only" htmlFor="pairing-link">Pairing link</label><input id="pairing-link" type="password" value={link} disabled={pending} aria-describedby="pairing-link-help" autoComplete="off" spellCheck={false} placeholder="Paste pairing link" maxLength={8192} onChange={event => setLink(event.target.value)} />
+    <div id="pairing-link-help" className="pairing-help"><ol><li>In T3 Code, open <strong>Settings → Sharing &amp; access</strong>.</li><li>Under <strong>Authorized clients</strong>, click <strong>Create link</strong>.</li><li>Under <strong>Permissions</strong>, click <strong>Read only</strong> (no write access needed), then click <strong>Create pairing link</strong>.</li><li>Click <strong>Copy code</strong> (or <strong>Copy link</strong> for a remote machine), then paste it below.</li></ol></div>
+    <label className="sr-only" htmlFor="pairing-link">Pairing code or link</label><input id="pairing-link" type="password" value={link} disabled={pending} aria-describedby="pairing-link-help" autoComplete="off" spellCheck={false} placeholder="Paste pairing code or link" maxLength={8192} onChange={event => setLink(event.target.value)} />
     <div className="connection-actions"><button className="primary-button" type="submit" disabled={pending}>{pending ? 'Connecting…' : link.trim() ? 'Connect' : 'Paste and connect'}</button></div>
     <p className="notice">Clipboard access happens only when you choose Paste and connect.</p>
   </form></div>;

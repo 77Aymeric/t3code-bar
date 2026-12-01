@@ -51,9 +51,10 @@ The built app bundle / installer will be in `desktop/src-tauri/target/release/bu
 
 ## Get started
 
-1. Open **T3 Code** and generate a pairing key (or connect automatically to your local T3 Code instance).
-2. Click the **T3 Code Bar** icon in your menu bar and paste the pairing key if prompted.
-3. Open **Settings** inside the popover to pick your menu bar display mode (**Minimal**, **Quotas**, or **Complete**) and toggle **Launch with T3 Code**.
+1. Open **T3 Code** and go to **Settings → Sharing & access → Authorized clients → Create link**.
+2. Click the **Read only** permission preset (no write access needed), then click **Create pairing link**.
+3. Click **Copy code** (or **Copy link** for a remote machine), open **T3 Code Bar** in your menu bar, and paste it.
+4. Open **Settings** inside the popover to pick your menu bar display mode (**Minimal**, **Quotas**, or **Complete**) and toggle **Launch with T3 Code**.
 
 ## Privacy & compatibility
 

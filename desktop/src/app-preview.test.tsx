@@ -376,7 +376,7 @@ describe('new-install pairing', () => {
     await renderSnapshot(value);
     expect(host.querySelector('.onboarding')).not.toBeNull();
     expect(host.querySelector('.thread-row')).toBeNull();
-    expect(host.querySelector('input[type="password"]')?.getAttribute('placeholder')).toBe('Paste pairing link');
+    expect(host.querySelector('input[type="password"]')?.getAttribute('placeholder')).toBe('Paste pairing code or link');
     expect(host.textContent).not.toContain('Auto-Generate');
 
     const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;

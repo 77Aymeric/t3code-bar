@@ -2817,19 +2817,32 @@ async fn connect_pairing_link(
         Some(link) => link,
         None => app.clipboard().read_text().map_err(|_| "Could not read the clipboard. Paste the pairing link into the field instead.")?,
     };
-    if address.trim().is_empty() {
-        return Err("Copy a pairing link from T3 Code first.".into());
+    let trimmed = address.trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("Copy a pairing code or link from T3 Code first.".into());
     }
-    let input = bar_core::connection::manual::ConnectionInput::Direct { address };
-    let worker_state = Arc::clone(&state);
-    let connection = tauri::async_runtime::spawn_blocking(move || pair_link_environment(&worker_state, &input))
-        .await.map_err(|_| "Could not connect to this environment")??;
-    let environment = match connection {
-        PairingLinkConnection::Local(environment, code) => {
-            connect_local(&state, code.as_str()).await?;
-            environment
+    let environment = if !trimmed.contains("://") {
+        let local_env = local_environment(&state.config).map_err(|_| {
+            "Could not find a local T3 Code server. Make sure T3 Code is open, or paste a full pairing link for a remote machine."
+                .to_owned()
+        })?;
+        connect_local(&state, &trimmed).await?;
+        local_env
+    } else {
+        let input = bar_core::connection::manual::ConnectionInput::Direct { address: trimmed };
+        let worker_state = Arc::clone(&state);
+        let connection = tauri::async_runtime::spawn_blocking(move || {
+            pair_link_environment(&worker_state, &input)
+        })
+        .await
+        .map_err(|_| "Could not connect to this environment")??;
+        match connection {
+            PairingLinkConnection::Local(environment, code) => {
+                connect_local(&state, code.as_str()).await?;
+                environment
+            }
+            PairingLinkConnection::Remote(environment) => environment,
         }
-        PairingLinkConnection::Remote(environment) => environment,
     };
     select_environment(&state, EnvironmentSelection::One(environment))?;
     emit_snapshot(&app, &state);
