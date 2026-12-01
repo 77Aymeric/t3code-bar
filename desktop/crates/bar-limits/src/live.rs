@@ -365,18 +365,31 @@ impl LiveData {
         let mut records = Vec::new();
         let mut notices = Vec::new();
         for source in sources {
-            let (Some(id), Some(label), Some(accounts)) = (
+            let (Some(id), Some(label)) = (
                 source.get("id").and_then(Value::as_str),
                 source.get("label").and_then(Value::as_str),
-                source.get("accounts").and_then(Value::as_array),
             ) else {
                 continue;
             };
+            let accounts = source
+                .get("accounts")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let quota_accounts = source
+                .get("quotaAccounts")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if source.get("accounts").is_none() && source.get("quotaAccounts").is_none() {
+                continue;
+            }
             if let Some(e) = source.get("error").and_then(Value::as_str) {
                 notices.push(format!("{label}: {e}"));
-            } else if accounts.is_empty() {
+            } else if accounts.is_empty() && quota_accounts.is_empty() {
                 notices.push(format!("{label}: No accounts reported."));
             }
+            let source_checked_at = source.get("checkedAt").and_then(Value::as_str);
             for a in accounts {
                 let (Some(account), Some(driver), Some(limits)) = (
                     a.get("id").and_then(Value::as_str),
@@ -385,6 +398,17 @@ impl LiveData {
                 ) else {
                     continue;
                 };
+                let mut limits = limits.clone();
+                if limits.get("checkedAt").is_none() {
+                    if let Some(checked_at) = source_checked_at {
+                        if let Some(map) = limits.as_object_mut() {
+                            map.insert(
+                                "checkedAt".to_owned(),
+                                Value::String(checked_at.to_owned()),
+                            );
+                        }
+                    }
+                }
                 let workspace = a.get("workspaceId").and_then(Value::as_str);
                 let email = a.get("email").and_then(Value::as_str);
                 let name = if account.to_lowercase().ends_with(".json") {
@@ -393,6 +417,51 @@ impl LiveData {
                     account
                 };
                 let raw = json!({"instanceId":format!("source:{}:{id}:{}:{account}:{}", id.len(), account.len(), workspace.map(|w| format!("{}:{w}", w.len())).unwrap_or_else(|| "none".to_owned())), "driver":driver,"enabled":true,"installed":true,"displayName":if email.is_none(){Some(name)}else{None},"auth":{"status":"authenticated","label":a.get("plan"),"email":email,"workspaceId":workspace},"usageLimits":limits});
+                if let Some(mut record) = parse_record(&raw, "source") {
+                    record.is_source = true;
+                    records.push(record);
+                }
+            }
+            for qa in quota_accounts {
+                let (Some(account), Some(account_label), Some(windows)) = (
+                    qa.get("id").and_then(Value::as_str),
+                    qa.get("label").and_then(Value::as_str),
+                    qa.get("windows").and_then(Value::as_array),
+                ) else {
+                    continue;
+                };
+                let provider_instance_id = qa
+                    .get("providerInstanceId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let driver = provider_instance_id
+                    .and_then(|instance_id| {
+                        self.providers
+                            .iter()
+                            .find(|provider| provider.id == instance_id)
+                            .map(|provider| provider.driver.clone())
+                            .or_else(|| Some(instance_id.to_owned()))
+                    })
+                    .unwrap_or_else(|| format!("http:{id}"));
+                let mut limits = json!({ "windows": windows });
+                if let Some(checked_at) = source_checked_at {
+                    if let Some(map) = limits.as_object_mut() {
+                        map.insert(
+                            "checkedAt".to_owned(),
+                            Value::String(checked_at.to_owned()),
+                        );
+                    }
+                }
+                let raw = json!({
+                    "instanceId": format!("source:{}:{id}:{}:{account}:http", id.len(), account.len()),
+                    "driver": driver,
+                    "enabled": true,
+                    "installed": true,
+                    "displayName": account_label,
+                    "auth": { "status": "authenticated" },
+                    "usageLimits": limits,
+                });
                 if let Some(mut record) = parse_record(&raw, "source") {
                     record.is_source = true;
                     records.push(record);

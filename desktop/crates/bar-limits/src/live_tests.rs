@@ -644,3 +644,120 @@ fn audit_malformed_chunk_does_not_strand_connecting() {
     });
     server.join().unwrap();
 }
+
+#[test]
+fn decodes_http_quota_accounts_and_keeps_codex_session_independent() {
+    let mut parser = LiveLimitsParser::default();
+    let event = json!({
+        "version": 1,
+        "type": "snapshot",
+        "config": {
+            "providers": [
+                {
+                    "instanceId": "opencode",
+                    "driver": "opencode",
+                    "enabled": true,
+                    "installed": true,
+                    "auth": {"status": "authenticated"},
+                    "usageLimits": {"checkedAt": "2026-11-27T06:00:00Z", "windows": [], "unavailable": {"reason": "unsupported"}}
+                },
+                {
+                    "instanceId": "antigravity",
+                    "driver": "antigravity",
+                    "enabled": true,
+                    "installed": true,
+                    "auth": {"status": "authenticated"}
+                }
+            ],
+            "usageLimitSources": [
+                {
+                    "id": "codex-local",
+                    "kind": "cliproxy",
+                    "label": "Codex",
+                    "checkedAt": "2026-11-27T06:15:25Z",
+                    "accounts": [
+                        {
+                            "id": "codex-local",
+                            "driver": "codex",
+                            "plan": "plus",
+                            "usageLimits": {
+                                "checkedAt": "2026-11-27T06:15:25Z",
+                                "windows": [
+                                    {"id": "primary", "kind": "session", "label": "5h", "usedPercent": 0.0, "resetsAt": "2026-11-27T11:15:25Z", "windowDurationMins": 300},
+                                    {"id": "secondary", "kind": "weekly", "label": "Weekly", "usedPercent": 100.0, "resetsAt": "2026-11-27T09:17:02Z", "windowDurationMins": 10080}
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "copilot-local",
+                    "kind": "http",
+                    "label": "GitHub Copilot · OpenCode",
+                    "checkedAt": "2026-11-27T06:15:25Z",
+                    "accounts": [],
+                    "quotaAccounts": [
+                        {
+                            "id": "github-copilot-opencode",
+                            "label": "GitHub Copilot (Individual) · OpenCode",
+                            "providerInstanceId": "opencode",
+                            "windows": [
+                                {"id": "copilot-premium", "kind": "monthly", "label": "Premium requests (174/200 left)", "usedPercent": 13.0, "resetsAt": "2026-12-01T00:00:00Z"}
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "antigravity-local",
+                    "kind": "http",
+                    "label": "Antigravity",
+                    "checkedAt": "2026-11-27T06:15:26Z",
+                    "accounts": [],
+                    "quotaAccounts": [
+                        {
+                            "id": "antigravity-gemini",
+                            "label": "Antigravity · Gemini",
+                            "providerInstanceId": "antigravity",
+                            "windows": [
+                                {"id": "gemini-5h", "kind": "session", "label": "5h", "usedPercent": 4.5, "resetsAt": "2026-11-27T11:01:10Z"},
+                                {"id": "gemini-weekly", "kind": "weekly", "label": "Weekly", "usedPercent": 51.4, "resetsAt": "2026-12-03T07:22:28Z"}
+                            ]
+                        },
+                        {
+                            "id": "antigravity-claude-gpt",
+                            "label": "Antigravity · Claude & GPT",
+                            "providerInstanceId": "antigravity",
+                            "windows": [
+                                {"id": "3p-5h", "kind": "session", "label": "5h", "usedPercent": 100.0, "resetsAt": "2026-11-27T08:46:06Z"},
+                                {"id": "3p-weekly", "kind": "weekly", "label": "Weekly", "usedPercent": 50.0, "resetsAt": "2026-12-04T03:46:06Z"}
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    });
+    assert!(parser.apply(&event).unwrap());
+    let env = EnvironmentId::new("local").unwrap();
+    let contribution = parser.contribution(env);
+    assert!(contribution.notices.is_empty(), "{:?}", contribution.notices);
+    let snapshot =
+        crate::merge_contributions(&[contribution], &bar_identity::EnvironmentSelection::All);
+    assert!(snapshot.notices.is_empty());
+    assert_eq!(snapshot.accounts.len(), 4);
+    let now: DateTime<Utc> = "2026-11-27T06:15:30Z".parse().unwrap();
+    let groups = snapshot.groups(now);
+    assert_eq!(groups.len(), 3);
+    let codex = groups.iter().find(|g| g.driver == "codex").unwrap();
+    assert_eq!(codex.rows[0].remaining_percent, 100);
+    assert_eq!(codex.rows[1].remaining_percent, 0);
+    let opencode = groups.iter().find(|g| g.driver == "opencode").unwrap();
+    assert_eq!(opencode.rows[0].remaining_percent, 87);
+    assert_eq!(
+        opencode.accounts[0].display_name.as_deref(),
+        Some("GitHub Copilot (Individual) · OpenCode")
+    );
+    let antigravity = groups.iter().find(|g| g.driver == "antigravity").unwrap();
+    assert_eq!(antigravity.accounts.len(), 2);
+    assert_eq!(antigravity.rows.len(), 4);
+}

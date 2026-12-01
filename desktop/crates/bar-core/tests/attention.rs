@@ -25,4 +25,9 @@ fn muted_snapshots_advance_history_and_removed_threads_are_forgotten() {
         tracker.update([("a", "first", Limited)], false)[0].title(),
         "Usage limit reached"
     );
+    tracker.update([("b", "second", Working)], false);
+    let done = tracker.update([("b", "second", Done)], false);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].title(), "Task completed");
+    assert!(tracker.update([("b", "second", Done)], false).is_empty());
 }

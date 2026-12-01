@@ -165,6 +165,12 @@ impl<U, L> EnvironmentHub<U, L> {
     pub fn set_setting(&mut self, key: SettingKey, enabled: bool) -> io::Result<()> {
         self.settings.set(key, enabled)
     }
+    pub fn set_menu_bar_mode(&mut self, mode: crate::settings::MenuBarMode) -> io::Result<()> {
+        self.settings.set_menu_bar_mode(mode)
+    }
+    pub fn set_menu_bar_limit_ids(&mut self, ids: Option<Vec<String>>) -> io::Result<()> {
+        self.settings.set_menu_bar_limit_ids(ids)
+    }
     pub fn revision(&self) -> u64 {
         self.revision
     }

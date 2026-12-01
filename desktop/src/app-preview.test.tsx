@@ -32,7 +32,7 @@ const snapshot = (showsPreviews: boolean): AppSnapshot => ({
   localConnection: { status: 'connected', message: 'Connected', connected: true, paired: true, hasData: true, port: 0, updatedAt: null },
   connection: { status: 'connected', message: 'Connected', connected: true, paired: true, hasData: true, port: 0, updatedAt: null },
   usage: null, usageError: null, usageLoading: false, usagePeriod: '24h', limits: null,
-  settings: { environmentSelection: 'all', importsDesktopEnvironments: false, notificationsMuted: false, showsPreviews, automaticallyChecksForUpdates: false, installsWithoutAsking: false },
+  settings: { environmentSelection: 'all', importsDesktopEnvironments: false, notificationsMuted: false, showsPreviews, automaticallyChecksForUpdates: false, installsWithoutAsking: false, menuBarMode: 'quotas', menuBarLimitIds: null, launchWithT3Code: true, quitWithT3Code: true },
   update: { status: 'idle', message: '', version: null, offerId: null, canInstall: false, busy: false }, version: 'test',
 });
 
@@ -69,6 +69,112 @@ afterEach(() => {
   host?.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('unified dashboard and menu bar settings', () => {
+  it('shows quota rows beside the task inbox and persists menu bar mode and quota selection', async () => {
+    const value = snapshot(true);
+    value.limits = {
+      groups: [{ driver: 'openai', label: 'OpenAI Codex', rows: [{ id: 'five-hour', label: '5-hour limit', remainingPercent: 72, usedPercent: 28, resetAt: null, pace: null, members: [] }] }],
+      notices: [], checkedAt: '2026-11-06T09:08:00Z', readFailed: false, skippedFiles: 0, links: [],
+    };
+    await renderSnapshot(value);
+    expect(host.querySelector('.dashboard-limits')?.textContent).toContain('72%');
+    expect(threadRow().textContent).toContain('Review thread');
+
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click(); });
+    const mode = host.querySelector<HTMLSelectElement>('.menu-bar-mode select')!;
+    act(() => { mode.value = 'complete'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(tauri.invoke).toHaveBeenCalledWith('set_menu_bar_mode', { mode: 'complete' });
+    const quota = host.querySelector<HTMLInputElement>('.menu-bar-limit-options input')!;
+    act(() => { quota.click(); });
+    expect(tauri.invoke).toHaveBeenCalledWith('set_menu_bar_limits', { ids: [] });
+  });
+
+  it('renders concentric double rings for weekly quotas, cleans -local names, and toggles tasks', async () => {
+    const value = snapshot(true);
+    value.limits = {
+      groups: [
+        {
+          driver: 'openai',
+          label: 'codex-local',
+          rows: [
+            {
+              id: 'five-hour',
+              label: '5-hour limit',
+              remainingPercent: 100,
+              usedPercent: 0,
+              resetAt: '2026-11-06T14:07:00Z',
+              pace: null,
+              members: [{ label: 'codex-local', remainingPercent: 100, resetAt: '2026-11-06T14:07:00Z', plan: null }],
+            },
+            {
+              id: 'weekly',
+              label: 'Weekly',
+              remainingPercent: 92,
+              usedPercent: 8,
+              resetAt: '2026-11-12T21:08:00Z',
+              pace: null,
+              members: [{ label: 'codex-local', remainingPercent: 92, resetAt: '2026-11-12T21:08:00Z', plan: null }],
+            },
+          ],
+        },
+        {
+          driver: 'antigravity',
+          label: 'Antigravity',
+          rows: [
+            {
+              id: 'gemini-5h',
+              label: '5h',
+              remainingPercent: 96,
+              usedPercent: 4,
+              resetAt: '2026-11-06T12:00:00Z',
+              pace: null,
+              members: [{ label: 'Antigravity · Gemini', remainingPercent: 96, resetAt: '2026-11-06T12:00:00Z', plan: null }],
+            },
+            {
+              id: '3p-5h',
+              label: '5h',
+              remainingPercent: 40,
+              usedPercent: 60,
+              resetAt: '2026-11-06T11:00:00Z',
+              pace: null,
+              members: [{ label: 'Antigravity · Claude & GPT', remainingPercent: 40, resetAt: '2026-11-06T11:00:00Z', plan: null }],
+            },
+          ],
+        },
+      ],
+      notices: [], checkedAt: '2026-11-06T09:08:00Z', readFailed: false, skippedFiles: 0, links: [],
+    };
+    value.threads = [
+      { ...value.threads[0], thread: { environmentId: 'fixture-environment', threadId: 't-done' }, title: 'Done task', status: 'Done' },
+      { ...value.threads[0], thread: { environmentId: 'fixture-environment', threadId: 't-run' }, title: 'Running task', status: 'Working' },
+      { ...value.threads[0], thread: { environmentId: 'fixture-environment', threadId: 't-app' }, title: 'Approval task', status: 'Approval' },
+    ];
+    await renderSnapshot(value);
+    const limitsText = host.querySelector('.dashboard-limits')?.textContent ?? '';
+    expect(limitsText).toContain('Codex');
+    expect(limitsText).not.toContain('codex-local');
+    expect(limitsText).toContain('Gemini');
+    expect(limitsText).toContain('Claude & GPT');
+    expect(limitsText).toContain('92%');
+    expect(host.querySelectorAll('.limit-ring-item')).toHaveLength(3);
+    expect(host.querySelectorAll('.limit-ring-inner-progress')).toHaveLength(1);
+    const dualIcons = [...host.querySelectorAll('.limit-ring-logos.dual img')].map(img => img.getAttribute('src'));
+    expect(dualIcons).toEqual(['/icons/claude.svg', '/icons/openai.svg']);
+
+    const titles = [...host.querySelectorAll('.thread-title')].map(el => el.textContent);
+    expect(titles).toEqual(['Approval task', 'Running task', 'Done task']);
+
+    const toggle = host.querySelector<HTMLButtonElement>('.task-heading-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    act(() => { toggle.click(); });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.threads')).toBeNull();
+    act(() => { toggle.click(); });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelectorAll('.thread-row')).toHaveLength(3);
+  });
 });
 
 describe('thread preview lifecycle', () => {

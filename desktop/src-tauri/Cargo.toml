@@ -12,7 +12,7 @@ pkg-config = "0.3"
 cargo-clippy = []
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "unstable"] }
+tauri = { version = "2", features = ["tray-icon", "unstable", "macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -39,6 +39,7 @@ notify-rust = { path = "../vendor/notify-rust" }
 cocoa = "0.26"
 objc = "0.2"
 block = "0.1"
+zeroize = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "4.4", features = ["blocking"] }

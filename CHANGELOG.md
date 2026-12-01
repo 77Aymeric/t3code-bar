@@ -4,6 +4,12 @@ This log records user-visible changes. GitHub releases contain package downloads
 
 ## Unreleased
 
+### Added
+
+- Show provider quota percentages beside the thread inbox and offer Minimal, Quotas, and Complete macOS menu-bar modes with per-window selection.
+- Decode HTTP `quotaAccounts` from T3 Code's `usageLimitSources`, show account labels and exact reset times, and prioritize urgent tasks first.
+- Use a minimalist text `T3` menu-bar mark, macOS Liquid Glass (`NSGlassEffectView` / `NSVisualEffectView` fallback) panel translucency, and optional T3 Code lifecycle linking (`Launch when T3 Code starts` and `Quit when T3 Code closes`) without launching at macOS boot.
+
 ### Changed
 
 - Start onboarding with one pairing-link entry for local or remote environments and show Settings after pairing. Settings shows a compact local status with a separate Manage connection page.

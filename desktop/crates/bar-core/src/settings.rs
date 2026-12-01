@@ -2,6 +2,15 @@ use bar_identity::EnvironmentSelection;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuBarMode {
+    Minimal,
+    #[default]
+    Quotas,
+    Complete,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -11,6 +20,10 @@ pub struct Settings {
     pub shows_previews: bool,
     pub automatically_checks_for_updates: bool,
     pub installs_without_asking: bool,
+    pub menu_bar_mode: MenuBarMode,
+    pub menu_bar_limit_ids: Option<Vec<String>>,
+    pub launch_with_t3_code: bool,
+    pub quit_with_t3_code: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -21,6 +34,10 @@ impl Default for Settings {
             shows_previews: true,
             automatically_checks_for_updates: true,
             installs_without_asking: false,
+            menu_bar_mode: MenuBarMode::Quotas,
+            menu_bar_limit_ids: None,
+            launch_with_t3_code: true,
+            quit_with_t3_code: true,
         }
     }
 }
@@ -33,6 +50,8 @@ pub enum SettingKey {
     ShowsPreviews,
     AutomaticallyChecksForUpdates,
     InstallsWithoutAsking,
+    LaunchWithT3Code,
+    QuitWithT3Code,
 }
 
 pub struct SettingsStore {
@@ -83,7 +102,23 @@ impl SettingsStore {
                 next.automatically_checks_for_updates = enabled
             }
             SettingKey::InstallsWithoutAsking => next.installs_without_asking = enabled,
+            SettingKey::LaunchWithT3Code => next.launch_with_t3_code = enabled,
+            SettingKey::QuitWithT3Code => next.quit_with_t3_code = enabled,
         }
+        self.persist(&next)?;
+        self.value = next;
+        Ok(())
+    }
+    pub fn set_menu_bar_mode(&mut self, mode: MenuBarMode) -> io::Result<()> {
+        let mut next = self.value.clone();
+        next.menu_bar_mode = mode;
+        self.persist(&next)?;
+        self.value = next;
+        Ok(())
+    }
+    pub fn set_menu_bar_limit_ids(&mut self, ids: Option<Vec<String>>) -> io::Result<()> {
+        let mut next = self.value.clone();
+        next.menu_bar_limit_ids = ids;
         self.persist(&next)?;
         self.value = next;
         Ok(())
@@ -137,6 +172,34 @@ mod tests {
         let saved: Settings = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved, Settings::default());
     }
+    #[test]
+    fn menu_bar_preferences_survive_restart_and_distinguish_all_from_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut store = SettingsStore::load(path.clone()).unwrap();
+        assert_eq!(store.value().menu_bar_mode, MenuBarMode::Quotas);
+        assert_eq!(store.value().menu_bar_limit_ids, None);
+        store.set_menu_bar_mode(MenuBarMode::Complete).unwrap();
+        store
+            .set_menu_bar_limit_ids(Some(vec!["openai:five-hour".into()]))
+            .unwrap();
+        let restored = SettingsStore::load(path.clone()).unwrap();
+        assert_eq!(restored.value().menu_bar_mode, MenuBarMode::Complete);
+        assert_eq!(
+            restored.value().menu_bar_limit_ids,
+            Some(vec!["openai:five-hour".into()])
+        );
+        let mut restored = restored;
+        restored.set_menu_bar_limit_ids(Some(vec![])).unwrap();
+        assert_eq!(
+            SettingsStore::load(path)
+                .unwrap()
+                .value()
+                .menu_bar_limit_ids,
+            Some(vec![])
+        );
+    }
+
     #[test]
     fn wrong_type_is_rejected_without_changing_settings() {
         let dir = tempfile::tempdir().unwrap();

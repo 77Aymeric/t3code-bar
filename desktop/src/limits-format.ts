@@ -1,3 +1,6 @@
+export function limitColor(remaining: number): string {
+  return remaining > 50 ? '#30d158' : remaining >= 20 ? '#ffd60a' : remaining >= 5 ? '#ff9f0a' : '#ff453a';
+}
 export function limitDuration(milliseconds: number): string {
   const minutes = Math.floor(Math.max(0, milliseconds) / 60000);
   const hours = Math.floor(minutes / 60);
@@ -9,6 +12,21 @@ export function limitReset(reset: string | null, now = Date.now()): string | nul
   const remaining = Date.parse(reset) - now;
   if (!Number.isFinite(remaining)) return null;
   return remaining <= 0 ? 'resets now' : remaining < 60000 ? 'Resets momentarily' : `resets in ${limitDuration(remaining)}`;
+}
+export function limitResetExact(reset: string | null, now = Date.now()): string | null {
+  if (!reset) return null;
+  const target = Date.parse(reset);
+  if (!Number.isFinite(target)) return null;
+  const targetDate = new Date(target);
+  const nowDate = new Date(now);
+  const sameDay =
+    targetDate.getFullYear() === nowDate.getFullYear() &&
+    targetDate.getMonth() === nowDate.getMonth() &&
+    targetDate.getDate() === nowDate.getDate();
+  const time = targetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return time;
+  const day = targetDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${day}, ${time}`;
 }
 export function limitAgo(date: string, now = Date.now()): string {
   const age = Math.max(0, now - Date.parse(date));

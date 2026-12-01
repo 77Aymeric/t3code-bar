@@ -4,7 +4,7 @@ use bar_core::threads::ThreadStatus;
 use block::ConcreteBlock;
 use cocoa::{
     base::{id, nil, BOOL, NO, YES},
-    foundation::{NSAutoreleasePool, NSData, NSPoint, NSRect, NSSize, NSString},
+    foundation::{NSAutoreleasePool, NSPoint, NSRect, NSSize, NSString},
 };
 use objc::{class, msg_send, rc::StrongPtr, sel, sel_impl};
 
@@ -15,11 +15,12 @@ extern "C" {
     static NSFontDescriptorSystemDesignRounded: id;
     static NSFontWeightRegular: f64;
     static NSFontWeightMedium: f64;
+    static NSFontWeightSemibold: f64;
 }
 
-// T3 Code identity artwork retained in the standalone desktop crate.
-const LOGO: &[u8] = include_bytes!("../resources/T3Logo.png");
 const HEIGHT: f64 = 18.0;
+const LOGO_TEXT: &str = "T3";
+const DOT_DIAMETER: f64 = 5.0;
 
 #[derive(Debug, PartialEq)]
 enum Label {
@@ -34,7 +35,12 @@ struct Style {
 }
 
 impl Style {
+    #[cfg(test)]
     fn new(status: ThreadStatus, count: usize) -> Self {
+        Self::with_custom_label(status, count, None)
+    }
+
+    fn with_custom_label(status: ThreadStatus, count: usize, custom: Option<&str>) -> Self {
         use ThreadStatus::*;
         let (name, color, attention) = match status {
             Working => ("Working", [96, 165, 250], false),
@@ -49,7 +55,9 @@ impl Style {
             Done => ("Done", [52, 211, 153], false),
             Settled => ("Settled", [139, 139, 148], false),
         };
-        let label = if attention {
+        let label = if let Some(text) = custom.filter(|text| !text.is_empty()) {
+            Label::Count(text.to_owned())
+        } else if attention {
             Label::Capsule(if count > 1 {
                 format!("{name} {count}")
             } else {
@@ -71,7 +79,9 @@ pub fn update(
     tray: &tauri::tray::TrayIcon,
     status: ThreadStatus,
     count: usize,
+    custom_title: Option<&str>,
 ) -> Result<(), String> {
+    let custom_title = custom_title.map(str::to_owned);
     tray.with_inner_tray_icon(move |tray| unsafe {
         let pool = NSAutoreleasePool::new(nil);
         let result = (|| {
@@ -81,7 +91,11 @@ pub fn update(
             if button == nil {
                 return Err("Status button is absent".into());
             }
-            let image = image(Style::new(status, count))?;
+            let image = image(Style::with_custom_label(
+                status,
+                count,
+                custom_title.as_deref(),
+            ))?;
             let empty = NSString::alloc(nil).init_str("");
             if empty == nil {
                 return Err("Native tray title cannot be created".into());
@@ -103,42 +117,54 @@ unsafe fn color(rgb: [u8; 3]) -> id {
         green: rgb[1] as f64 / 255.0 blue: rgb[2] as f64 / 255.0 alpha: 1.0f64]
 }
 
-unsafe fn rounded_font(capsule: bool) -> Result<id, String> {
-    let font: id = msg_send![class!(NSFont), systemFontOfSize: 12.0f64
-        weight: if capsule { NSFontWeightRegular } else { NSFontWeightMedium }];
+unsafe fn rounded_font(size: f64, weight: f64) -> Result<id, String> {
+    let font: id = msg_send![class!(NSFont), systemFontOfSize: size weight: weight];
     if font == nil {
         return Err("Native tray font cannot be created".into());
     }
     let descriptor: id = msg_send![font, fontDescriptor];
     if descriptor == nil {
-        return Err("Native tray font descriptor cannot be created".into());
+        return Ok(font);
     }
     let rounded: id =
         msg_send![descriptor, fontDescriptorWithDesign: NSFontDescriptorSystemDesignRounded];
     if rounded == nil {
-        return Err("Native rounded tray font cannot be created".into());
+        return Ok(font);
     }
-    let result: id = msg_send![class!(NSFont), fontWithDescriptor: rounded size: 12.0f64];
+    let result: id = msg_send![class!(NSFont), fontWithDescriptor: rounded size: size];
     if result == nil {
-        return Err("Native rounded tray font cannot be created".into());
+        Ok(font)
+    } else {
+        Ok(result)
     }
-    Ok(result)
+}
+
+unsafe fn text_attributes(font: id, foreground: id) -> Result<StrongPtr, String> {
+    let objects = [font, foreground];
+    let keys = [NSFontAttributeName, NSForegroundColorAttributeName];
+    let attributes: id = msg_send![class!(NSDictionary), dictionaryWithObjects: objects.as_ptr()
+        forKeys: keys.as_ptr() count: 2u64];
+    if attributes == nil {
+        return Err("Native tray attributes cannot be created".into());
+    }
+    Ok(StrongPtr::retain(attributes))
 }
 
 unsafe fn image(style: Style) -> Result<StrongPtr, String> {
-    let data = NSData::dataWithBytes_length_(nil, LOGO.as_ptr().cast(), LOGO.len() as u64);
-    if data == nil {
-        return Err("Embedded T3Logo.png data cannot be created".into());
+    let logo_text = NSString::alloc(nil).init_str(LOGO_TEXT);
+    if logo_text == nil {
+        return Err("Native tray logo text cannot be created".into());
     }
-    let logo: id = msg_send![class!(NSImage), alloc];
-    if logo == nil {
-        return Err("Native tray logo cannot be allocated".into());
+    let logo_text = StrongPtr::new(logo_text);
+    let label_color: id = msg_send![class!(NSColor), labelColor];
+    if label_color == nil {
+        return Err("Native tray label color cannot be created".into());
     }
-    let logo: id = msg_send![logo, initWithData: data];
-    if logo == nil {
-        return Err("Embedded T3Logo.png cannot be decoded".into());
-    }
-    let logo = StrongPtr::new(logo);
+    let logo_font = rounded_font(12.5, NSFontWeightSemibold)?;
+    let logo_attrs = text_attributes(logo_font, label_color)?;
+    let logo_size: NSSize = msg_send![*logo_text, sizeWithAttributes: *logo_attrs];
+    let logo_width = logo_size.width.ceil();
+
     let capsule = matches!(style.label, Label::Capsule(_));
     let (text, attributes, text_size) = match &style.label {
         Label::None => (None, None, NSSize::new(0.0, 0.0)),
@@ -151,44 +177,46 @@ unsafe fn image(style: Style) -> Result<StrongPtr, String> {
             let foreground: id = if capsule {
                 msg_send![class!(NSColor), colorWithWhite: 0.0f64 alpha: 0.85f64]
             } else {
-                msg_send![class!(NSColor), labelColor]
+                label_color
             };
             if foreground == nil {
                 return Err("Native tray label color cannot be created".into());
             }
-            let font = rounded_font(capsule)?;
-            let objects = [font, foreground];
-            let keys = [NSFontAttributeName, NSForegroundColorAttributeName];
-            let attributes: id = msg_send![class!(NSDictionary), dictionaryWithObjects: objects.as_ptr()
-                forKeys: keys.as_ptr() count: 2u64];
-            if attributes == nil {
-                return Err("Native tray label attributes cannot be created".into());
-            }
-            let attributes = StrongPtr::retain(attributes);
+            let font = rounded_font(
+                12.0,
+                if capsule {
+                    NSFontWeightRegular
+                } else {
+                    NSFontWeightMedium
+                },
+            )?;
+            let attributes = text_attributes(font, foreground)?;
             let size: NSSize = msg_send![*text, sizeWithAttributes: *attributes];
             (Some(text), Some(attributes), size)
         }
     };
+    let dot_x = logo_width + 4.0;
+    let label_x = if style.dot.is_some() {
+        dot_x + DOT_DIAMETER + 4.0
+    } else {
+        logo_width + 5.0
+    };
     let label_width = text_size.width.ceil() + if capsule { 12.0 } else { 0.0 };
-    let width = (HEIGHT
-        + if text.is_some() {
-            3.0 + label_width
-        } else {
-            0.0
-        })
-    .ceil();
+    let width = if text.is_some() {
+        (label_x + label_width).ceil()
+    } else if style.dot.is_some() {
+        (dot_x + DOT_DIAMETER + 1.0).ceil()
+    } else {
+        logo_width
+    };
     // NSImage's drawing handler preserves point geometry at every backing scale and appearance.
     let drawing = ConcreteBlock::new(move |_rect: NSRect| -> BOOL {
-        let logo_rect = rect(0.0, 0.0, HEIGHT, HEIGHT);
-        let _: () = msg_send![*logo, drawInRect: logo_rect fromRect: rect(0.0, 0.0, 0.0, 0.0)
-            operation: 2u64 fraction: 1.0f64];
+        let logo_point = NSPoint::new(0.0, (HEIGHT - logo_size.height) / 2.0);
+        let _: () = msg_send![*logo_text, drawAtPoint: logo_point withAttributes: *logo_attrs];
         if let Some(rgb) = style.dot {
-            let black: id = msg_send![class!(NSColor), blackColor];
-            let _: () = msg_send![black, setFill];
-            let outline: id = msg_send![class!(NSBezierPath), bezierPathWithOvalInRect: rect(11.25, 0.25, 6.5, 6.5)];
-            let _: () = msg_send![outline, fill];
             let _: () = msg_send![color(rgb), setFill];
-            let dot: id = msg_send![class!(NSBezierPath), bezierPathWithOvalInRect: rect(12.0, 1.0, 5.0, 5.0)];
+            let dot_rect = rect(dot_x, (HEIGHT - DOT_DIAMETER) / 2.0, DOT_DIAMETER, DOT_DIAMETER);
+            let dot: id = msg_send![class!(NSBezierPath), bezierPathWithOvalInRect: dot_rect];
             let _: () = msg_send![dot, fill];
         }
         if let (Some(text), Some(attributes)) = (&text, &attributes) {
@@ -199,11 +227,14 @@ unsafe fn image(style: Style) -> Result<StrongPtr, String> {
                     let _: () = msg_send![color(rgb), setFill];
                 }
                 let path: id = msg_send![class!(NSBezierPath), bezierPathWithRoundedRect:
-                    rect(21.0, y, label_width, label_height)
+                    rect(label_x, y, label_width, label_height)
                     xRadius: label_height / 2.0 yRadius: label_height / 2.0];
                 let _: () = msg_send![path, fill];
             }
-            let point = NSPoint::new(21.0 + if capsule { 6.0 } else { 0.0 }, (HEIGHT - text_size.height) / 2.0);
+            let point = NSPoint::new(
+                label_x + if capsule { 6.0 } else { 0.0 },
+                (HEIGHT - text_size.height) / 2.0,
+            );
             let _: () = msg_send![**text, drawAtPoint: point withAttributes: **attributes];
         }
         YES
@@ -276,7 +307,7 @@ mod tests {
                     let bitmap = raster(*image, 2.0);
                     let width: usize = msg_send![*bitmap, pixelsWide];
                     for y in 0..36 {
-                        for x in 42..width {
+                        for x in 0..width {
                             let rgba = pixel(*bitmap, x, y);
                             sum.set(sum.get() + rgba[..3].iter().map(|c| *c as u64).sum::<u64>());
                         }
@@ -311,7 +342,9 @@ mod tests {
             ];
             for scale in [1.0, 2.0] {
                 let settled = image(Style::new(ThreadStatus::Settled, 1)).unwrap();
+                let settled_size: NSSize = msg_send![*settled, size];
                 let reference = raster(*settled, scale);
+                let logo_px_width = ((settled_size.width - 1.0).max(1.0) * scale) as usize;
                 for (status, count) in cases {
                     let style = Style::new(status, count);
                     let dot = style.dot;
@@ -322,18 +355,21 @@ mod tests {
                     inner_pool.drain();
                     let size: NSSize = msg_send![*image, size];
                     assert_eq!(size.height, HEIGHT);
-                    assert_eq!(size.width > HEIGHT, has_label);
+                    assert_eq!(size.width > settled_size.width, has_label || dot.is_some());
                     let template: BOOL = msg_send![*image, isTemplate];
                     assert_eq!(template, NO);
                     let bitmap = raster(*image, scale);
                     for y in 0..(HEIGHT * scale) as usize {
-                        for x in 0..(11.0 * scale) as usize {
+                        for x in 0..logo_px_width {
                             assert_eq!(pixel(*bitmap, x, y), pixel(*reference, x, y));
                         }
                     }
                     if let Some(rgb) = dot {
-                        let center =
-                            pixel(*bitmap, (14.5 * scale) as usize, (14.5 * scale) as usize);
+                        let center = pixel(
+                            *bitmap,
+                            ((settled_size.width + 4.0 + DOT_DIAMETER / 2.0) * scale) as usize,
+                            ((HEIGHT / 2.0) * scale) as usize,
+                        );
                         for (actual, expected) in center[..3].iter().zip(rgb) {
                             assert!(
                                 (*actual as i16 - expected as i16).abs() <= 2,
@@ -343,23 +379,15 @@ mod tests {
                         assert_eq!(center[3], 255);
                     }
                     if capsule {
+                        let label_start = settled_size.width + 4.0 + DOT_DIAMETER + 4.0;
                         assert_eq!(
-                            pixel(*bitmap, (23.0 * scale) as usize, (9.0 * scale) as usize)[3],
+                            pixel(
+                                *bitmap,
+                                ((label_start + 3.0) * scale) as usize,
+                                ((HEIGHT / 2.0) * scale) as usize
+                            )[3],
                             255
                         );
-                    }
-                    if let Some(directory) = std::env::var_os("T3_BAR_TRAY_RENDER_DIR") {
-                        let directory = std::path::PathBuf::from(directory);
-                        std::fs::create_dir_all(&directory).unwrap();
-                        let properties: id = msg_send![class!(NSDictionary), dictionary];
-                        let png: id = msg_send![*bitmap, representationUsingType: 4u64 properties: properties];
-                        let data: *const u8 = msg_send![png, bytes];
-                        let length: usize = msg_send![png, length];
-                        std::fs::write(
-                            directory.join(format!("{status:?}-{count}@{scale}x.png")),
-                            std::slice::from_raw_parts(data, length),
-                        )
-                        .unwrap();
                     }
                 }
             }
@@ -396,5 +424,9 @@ mod tests {
             assert_eq!(Style::new(status, 12).label, Label::Count("12".into()));
         }
         assert_eq!(Style::new(ThreadStatus::Settled, 1).dot, None);
+        assert_eq!(
+            Style::with_custom_label(ThreadStatus::Working, 2, Some("72% · 41%")).label,
+            Label::Count("72% · 41%".into())
+        );
     }
 }

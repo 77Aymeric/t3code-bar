@@ -4905,6 +4905,7 @@ dependencies = [
  "url",
  "uuid",
  "zbus 4.4.0",
+ "zeroize",
 ]
 
 [[package]]

@@ -108,6 +108,21 @@ without verified provenance is excluded. These rules follow the upstream
 synthetic parity corpus; they do not establish compatibility with every live
 provider response.
 
+The macOS menu-bar Quotas mode reads the remaining percentages in Bar's merged
+Limits report (including native providers, `cliproxy` `accounts`, and `http`
+`quotaAccounts` from T3 Code's `usageLimitSources`); it never triggers a
+provider request directly. All available quota rows are selected by default,
+while Settings can narrow the selection. The compact native status item uses a
+minimalist `T3` text mark and displays up to five percentages by default (or up
+to six explicitly selected rows), with the popover showing full provider,
+account, window, and reset details. Without a saved Limits report, it shows an
+em dash rather than a guessed value.
+
+On macOS, the LaunchAgent watcher (`launchWithT3Code`, `RunAtLoad = false`)
+watches T3 Code's local runtime files so Bar launches when T3 Code starts and
+never launches on its own at macOS login. When `quitWithT3Code` is enabled and
+no remote environment is online, Bar exits shortly after local T3 Code closes.
+
 The bounded Bar cache stores metadata and last-good sections without routes or
 credentials. Remote sections remain quarantined after restart until the same
 principal is established. A fully offline remote restart can therefore show

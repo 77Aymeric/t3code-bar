@@ -39,6 +39,8 @@ pub struct Account {
     pub id: String,
     pub driver: String,
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
     pub plan: Option<String>,
     pub checked_at: DateTime<Utc>,
     pub windows: Vec<Window>,
@@ -504,6 +506,7 @@ fn merge(records: &[Record], skipped: usize) -> LimitsSnapshot {
                 id: r.id.clone(),
                 driver: r.driver.clone(),
                 display_name,
+                email: r.email.clone(),
                 plan: r.plan.clone(),
                 checked_at: l.checked_at,
                 windows: l.windows.clone(),
@@ -622,15 +625,12 @@ fn pool_key(driver: &str, w: &Window) -> String {
     }
 }
 fn resolve(account: &Account, window: &Window, now: DateTime<Utc>) -> Member {
-    let exhausted = if window.kind == WindowKind::Session {
-        account.windows.iter().find(|w| {
-            w.used_percent >= 100.0
-                && if account.driver == "claudeAgent" {
-                    w.id == "seven_day"
-                } else {
-                    account.driver == "codex" && w.kind == WindowKind::Weekly
-                }
-        })
+    // Keep Codex's 5h window independent from weekly exhaustion so it matches ChatGPT's reported 5h %.
+    let exhausted = if window.kind == WindowKind::Session && account.driver == "claudeAgent" {
+        account
+            .windows
+            .iter()
+            .find(|w| w.used_percent >= 100.0 && w.id == "seven_day")
     } else {
         None
     };

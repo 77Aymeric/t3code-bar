@@ -1,73 +1,75 @@
-# T3 Code Bar
+# T3 Code Bar (Enhanced Fork)
 
-[![Desktop checks](https://github.com/eliophan/t3code-bar/actions/workflows/ci.yml/badge.svg)](https://github.com/eliophan/t3code-bar/actions/workflows/ci.yml)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
 ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-blue)
+![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
-Your [T3 Code](https://github.com/pingdotgg/t3code) threads, replies, and usage in the menu bar. Built for macOS and Linux.
+An enhanced macOS & Linux menu bar companion for [T3 Code](https://github.com/pingdotgg/t3code) — live concentric **5h + Weekly quota rings**, menu bar quota percentages, thread inbox with hover previews, and auto-launch synced with T3 Code.
+
+> **Unofficial community fork** based on [eliophan/t3code-bar](https://github.com/eliophan/t3code-bar) (MIT License). Independent companion app, not affiliated with T3 Tools / Ping Labs.
 
 <p align="center">
   <img src="docs/screenshots/macos-preview.png" width="350" alt="Thread list and last reply preview on macOS">
   <img src="docs/screenshots/macos-usage.png" width="408" alt="Usage charts and provider breakdown on macOS">
 </p>
 
-## Features
+## What's new in this fork
 
-- See which threads need attention and open them in T3 Code.
-- Hover over a thread to read the latest reply.
-- Track estimated cost, tokens, and provider limits.
-- Get desktop notifications and reconnect with saved pairing.
+- **Concentric 5h + Weekly quota rings**: see both your **Session (5h)** outer ring and **Weekly (7d)** inner ring at a glance in the dashboard, with provider logos and exact reset timers.
+- **Smart weekly-limit dimming**: when a provider's **Weekly** quota hits `0%`, its **5h session** ring, percentage, and bar automatically dim/gray out so you immediately know it is unavailable until the weekly reset.
+- **Live quotas in the macOS menu bar**: switch between **Minimal** (task badge), **Quotas** (live percentages in the menu bar), or **Complete** (running tasks + quotas), and pick which providers appear.
+- **Sync launch with T3 Code (macOS)**: automatically starts when you open T3 Code (via a lightweight LaunchAgent watching T3 Code's runtime) without cluttering your Mac at boot.
+- **Translucent native macOS panel**: crisp dark/light adaptive vibrancy anchored directly beneath the menu bar icon.
+- **Works with any standard T3 Code install**: reads only local T3 Code data and pairing credentials — no modified T3 Code build required, no direct provider API calls, no telemetry.
+
+## Core features (from `eliophan/t3code-bar`)
+
+- See which threads are running or need attention, and jump straight to them in T3 Code.
+- Hover over a thread to preview the latest reply.
+- Track estimated cost, token usage, and provider limits across local and remote environments.
+- Desktop notifications and persistent local/remote pairing.
 
 ## Install
 
-### macOS
+### macOS (Apple Silicon · macOS 14+)
 
-macOS 14+ · Apple Silicon
-
-```sh
-curl -fsSL https://eliophan.github.io/t3code-bar/install.sh | bash
-```
-
-Or install with Homebrew:
+1. Download the latest `.dmg` (or `.app.zip`) from **GitHub Releases**.
+2. Drag **T3 Code Bar** into `/Applications`.
+3. Launch it once — if macOS shows a Gatekeeper prompt on an unnotarized build, run:
 
 ```sh
-brew install --cask eliophan/tap/t3-code-bar
+xattr -cr "/Applications/T3 Code Bar Tauri.app"
 ```
 
-[Download ZIP](https://github.com/eliophan/t3code-bar/releases/download/v2.0.0-alpha.3/T3-Code-Bar-2.0.0-alpha.3-darwin-aarch64.app.zip) · Unzip and move the app to Applications.
+(or open **System Settings → Privacy & Security → Open Anyway**).
 
-The app is not notarized. If blocked, try opening it, then use **System Settings → Privacy & Security → Open Anyway**. [Homebrew help](desktop/RELEASE.md#homebrew-macos).
+### Build from source (macOS & Linux)
 
-### Linux
-
-x86_64 · AppImage or Debian package
+Requires **Node.js 20+** and **Rust** (`rustup`).
 
 ```sh
-curl -fsSL https://eliophan.github.io/t3code-bar/install-linux.sh | bash
+git clone https://github.com/77Aymeric/t3code-bar.git
+cd t3code-bar/desktop
+npm install
+npm run tauri build
 ```
 
-The installer adds the AppImage to your app launcher. Requires curl, Python 3, and `sha256sum`.
-
-[Download AppImage](https://github.com/eliophan/t3code-bar/releases/download/v2.0.0-alpha.3/T3-Code-Bar-2.0.0-alpha.3-linux-x86_64.AppImage) · [Download .deb](https://github.com/eliophan/t3code-bar/releases/download/v2.0.0-alpha.3/T3-Code-Bar-2.0.0-alpha.3-linux-x86_64.deb)
-
-Requires a system tray and an unlocked Secret Service for saved pairing. On GNOME, enable an AppIndicator extension. [Linux setup and troubleshooting](docs/USAGE.md#linux-installation).
+The built app bundle / installer will be in `desktop/src-tauri/target/release/bundle/`.
 
 ## Get started
 
-1. Open T3 Code and generate a pairing key.
-2. Launch T3 Code Bar and paste the key.
-3. Click the menu bar or tray icon to view your threads.
+1. Open **T3 Code** and generate a pairing key (or connect automatically to your local T3 Code instance).
+2. Click the **T3 Code Bar** icon in your menu bar and paste the pairing key if prompted.
+3. Open **Settings** inside the popover to pick your menu bar display mode (**Minimal**, **Quotas**, or **Complete**) and toggle **Launch with T3 Code**.
 
-This is an alpha. Updates use manual installation.
+## Privacy & compatibility
 
-## Privacy
+- Reads local T3 Code data in read-only mode without modifying T3 Code.
+- **Zero telemetry** and **zero direct calls to AI provider APIs**.
+- Pairing credentials stay local on your machine with private (`0700` / OS keyring) permissions.
 
-Reads local T3 Code data without modifying it. No telemetry or direct provider API calls. Pairing credentials stay in your OS credential store.
+## Credits & License
 
-[Usage](docs/USAGE.md) · [Development](docs/DEVELOPMENT.md) · [Compatibility](docs/COMPATIBILITY.md) · [Release guide](desktop/RELEASE.md)
-
-[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md). Independent companion, not affiliated with T3 Tools.
-
-## Contributing and support
-
-Read [Contributing](CONTRIBUTING.md) for setup and PR guidance, [Support](docs/SUPPORT.md) for product scope, and [Changelog](CHANGELOG.md) for release changes. Community participation follows the [Code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities through the private channel in [Security](SECURITY.md).
+- Original project: [eliophan/t3code-bar](https://github.com/eliophan/t3code-bar) — MIT License (`Copyright (c) 2026 T3 Code Bar contributors`).
+- Shared UI/protocol pieces from [pingdotgg/t3code](https://github.com/pingdotgg/t3code) — MIT License (`Copyright (c) 2026 T3 Tools Inc.`).
+- See [LICENSE](LICENSE), [desktop/src/T3-CODE-LICENSE](desktop/src/T3-CODE-LICENSE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -10,14 +10,16 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
         "title": "T3 Code Bar",
-        "width": 320,
-        "height": 560,
+        "width": 388,
+        "height": 620,
         "resizable": true,
         "decorations": false,
+        "transparent": true,
         "skipTaskbar": true,
         "alwaysOnTop": true,
         "visible": false

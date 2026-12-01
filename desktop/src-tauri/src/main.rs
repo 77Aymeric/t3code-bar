@@ -2,6 +2,10 @@
 mod credential_gates;
 mod environment_metadata;
 
+#[cfg(target_os = "macos")]
+mod launch_macos;
+#[cfg(target_os = "macos")]
+mod local_credentials_macos;
 #[cfg(target_os = "linux")]
 mod linux_appearance;
 #[cfg(target_os = "linux")]
@@ -36,7 +40,7 @@ use bar_core::{
     },
     limits,
     remote::{RemoteConnection, RemoteReadError, SourceSupervisor},
-    settings::{SettingKey, Settings, SettingsStore},
+    settings::{MenuBarMode, SettingKey, Settings, SettingsStore},
     threads, usage,
 };
 use bar_identity::{
@@ -61,7 +65,7 @@ use tauri::{
 };
 
 static VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static PANEL_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(560);
+static PANEL_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(620);
 #[cfg(target_os = "macos")]
 static PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -307,7 +311,19 @@ fn credential_store(
     namespace: Option<&str>,
 ) -> Result<Arc<dyn limits::CredentialStore>, String> {
     match (fixture, namespace) {
-        (false, None) => Ok(Arc::new(limits::KeyringStore::production())),
+        (false, None) => {
+            #[cfg(target_os = "macos")]
+            {
+                Ok(Arc::new(
+                    local_credentials_macos::LocalPairingFileStore::production()
+                        .map_err(|error| error.to_string())?,
+                ))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Ok(Arc::new(limits::KeyringStore::production()))
+            }
+        }
         (true, None) => Ok(Arc::new(FixtureCredentials::default())),
         (true, Some(raw)) => {
             let id = uuid::Uuid::parse_str(raw)
@@ -327,7 +343,17 @@ fn remote_credential_store(fixture: bool) -> Arc<dyn RemoteCredentialStore> {
     if fixture {
         Arc::new(MemoryCredentialStore::default())
     } else {
-        Arc::new(bar_core::connection::credentials::KeyringStore::production())
+        #[cfg(target_os = "macos")]
+        {
+            match local_credentials_macos::RemoteCredentialsFileStore::production() {
+                Ok(store) => Arc::new(store),
+                Err(_) => Arc::new(bar_core::connection::credentials::KeyringStore::production()),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Arc::new(bar_core::connection::credentials::KeyringStore::production())
+        }
     }
 }
 fn state_path() -> PathBuf {
@@ -360,7 +386,7 @@ fn usage_period(raw: &str) -> usage::Period {
     }
 }
 fn panel_height(raw: f64) -> f64 {
-    raw.clamp(80.0, 560.0)
+    raw.clamp(80.0, 620.0)
 }
 fn settings_path(base: &Path) -> PathBuf {
     fixture_or_env("T3_BAR_FIXTURE_SETTINGS")
@@ -432,7 +458,8 @@ fn provider_label(kind: &str) -> String {
         "grok" => "Grok".into(),
         "opencode" => "OpenCode".into(),
         "antigravity" => "Antigravity".into(),
-        other => other.to_owned(),
+        "gemini" => "Gemini".into(),
+        other => other.strip_prefix("http:").unwrap_or(other).to_owned(),
     }
 }
 
@@ -476,7 +503,60 @@ fn report_usage(r: usage::UsageReport, timezone: Tz) -> UsageReport {
     }
 }
 fn report_limits(s: limits::LimitsSnapshot, now: DateTime<Utc>, read_failed: bool) -> LimitsReport {
-    let groups = s.groups(now).into_iter().map(|g| { let rows = g.rows.into_iter().map(|r| json!({"id":r.id,"label":r.label,"remainingPercent":r.remaining_percent,"usedPercent":r.used_percent,"resetAt":r.resets.first().map(|x|x.at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true)),"pace":r.pace.map(|p| format!("{:?}",p).to_lowercase()),"members":r.members.into_iter().map(|m| json!({"label":m.account.display_name.unwrap_or(m.account.id),"remainingPercent":m.window.left_percent(),"resetAt":m.window.resets_at.map(|x|x.to_rfc3339_opts(chrono::SecondsFormat::Millis,true)),"plan":m.account.plan,"evenPaceLeft":m.window.even_pace_left(now),"refillPercent":m.refill_percent,"resetCredits":m.account.reset_credits.as_ref().map(|c|c.available_count)})).collect::<Vec<_>>() })).collect::<Vec<_>>(); json!({"driver":g.driver,"label":provider_label(&g.driver),"rows":rows}) }).collect();
+    let groups = s
+        .groups(now)
+        .into_iter()
+        .map(|g| {
+            let group_label = if g.driver.starts_with("http:") {
+                g.accounts
+                    .first()
+                    .and_then(|a| a.display_name.clone())
+                    .unwrap_or_else(|| provider_label(&g.driver))
+            } else {
+                provider_label(&g.driver)
+            };
+            let rows = g
+                .rows
+                .into_iter()
+                .map(|r| {
+                    let duration_mins = r.members.first().and_then(|m| m.window.duration_mins);
+                    let members = r
+                        .members
+                        .into_iter()
+                        .map(|m| {
+                            let label = m
+                                .account
+                                .display_name
+                                .or(m.account.email)
+                                .or(m.account.plan.clone())
+                                .unwrap_or_else(|| provider_label(&m.account.driver));
+                            json!({
+                                "label": label,
+                                "remainingPercent": m.window.left_percent(),
+                                "resetAt": m.window.resets_at.map(|x| x.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                                "durationMins": m.window.duration_mins,
+                                "plan": m.account.plan,
+                                "evenPaceLeft": m.window.even_pace_left(now),
+                                "refillPercent": m.refill_percent,
+                                "resetCredits": m.account.reset_credits.as_ref().map(|c| c.available_count),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    json!({
+                        "id": r.id,
+                        "label": r.label,
+                        "remainingPercent": r.remaining_percent,
+                        "usedPercent": r.used_percent,
+                        "resetAt": r.resets.first().map(|x| x.at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                        "durationMins": duration_mins,
+                        "pace": r.pace.map(|p| format!("{:?}", p).to_lowercase()),
+                        "members": members,
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"driver": g.driver, "label": group_label, "rows": rows})
+        })
+        .collect();
     let links = s
         .links
         .iter()
@@ -768,6 +848,17 @@ fn emit_snapshot(app: &tauri::AppHandle, state: &RuntimeState) {
         }
     }
     if let Ok(snapshot) = view_snapshot(state) {
+        let rows = state
+            .hub
+            .lock()
+            .map(|hub| {
+                hub.selected_threads()
+                    .map(|row| row.item().clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let summary = threads::ThreadSummary::new(&rows, snapshot.online);
+        tray_status::update(app, &summary, Some(&snapshot));
         let _ = app.emit("bar-snapshot", snapshot);
     }
 }
@@ -1715,10 +1806,6 @@ fn refresh_threads(app: &tauri::AppHandle, state: &SharedState) {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let selected_online = view_snapshot(&state)
-            .map(|snapshot| snapshot.online)
-            .unwrap_or(false);
-        tray_status::update(&app, &threads::ThreadSummary::new(&rows, selected_online));
         if let Ok(mut snap) = state.snapshot.lock() {
             snap.online = online;
             snap.thread_error = error;
@@ -2033,7 +2120,37 @@ fn poller(app: tauri::AppHandle, state: SharedState) {
     restore_local_connection(state.clone());
     thread::spawn(move || {
         let mut tick = 0u64;
+        let mut was_local_online = state.config.is_server_online();
+        let mut local_offline_since: Option<std::time::Instant> = None;
         loop {
+            if !state.fixture {
+                let local_online = state.config.is_server_online();
+                if local_online {
+                    was_local_online = true;
+                    local_offline_since = None;
+                } else if was_local_online {
+                    let should_quit = state.hub.lock().ok().is_some_and(|hub| {
+                        let remote_online = hub.sources().iter().any(|(id, source)| {
+                            local_environment(&state.config).ok().as_ref() != Some(id)
+                                && source.present
+                                && matches!(
+                                    source.snapshot.as_ref().map(|snapshot| &snapshot.threads),
+                                    Some(Section::Ready { .. })
+                                )
+                        });
+                        hub.settings().quit_with_t3_code && !remote_online
+                    });
+                    if should_quit {
+                        let since = local_offline_since.get_or_insert_with(std::time::Instant::now);
+                        if since.elapsed() >= Duration::from_secs(6) {
+                            app.exit(0);
+                            break;
+                        }
+                    } else {
+                        local_offline_since = None;
+                    }
+                }
+            }
             refresh_threads(&app, &state);
             refresh_visible(&app, &state);
             refresh_limits(
@@ -2288,7 +2405,41 @@ fn set_setting(
     snapshot.settings = hub.settings().clone();
     drop(snapshot);
     drop(hub);
+    #[cfg(target_os = "macos")]
+    if matches!(key, SettingKey::LaunchWithT3Code) {
+        launch_macos::sync(&state.config.base_dir, value, state.fixture);
+    }
     let _ = app.emit("bar-settings", ());
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+#[tauri::command]
+fn set_menu_bar_mode(
+    mode: MenuBarMode,
+    state: State<'_, SharedState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let mut hub = state.hub.lock().map_err(|_| "settings unavailable")?;
+    let mut snapshot = state.snapshot.lock().map_err(|_| "snapshot unavailable")?;
+    hub.set_menu_bar_mode(mode).map_err(|e| e.to_string())?;
+    snapshot.settings = hub.settings().clone();
+    drop(snapshot);
+    drop(hub);
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+#[tauri::command]
+fn set_menu_bar_limits(
+    ids: Option<Vec<String>>,
+    state: State<'_, SharedState>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let mut hub = state.hub.lock().map_err(|_| "settings unavailable")?;
+    let mut snapshot = state.snapshot.lock().map_err(|_| "snapshot unavailable")?;
+    hub.set_menu_bar_limit_ids(ids).map_err(|e| e.to_string())?;
+    snapshot.settings = hub.settings().clone();
+    drop(snapshot);
+    drop(hub);
     emit_snapshot(&app, &state);
     Ok(())
 }
@@ -2418,6 +2569,23 @@ fn thread_action(
 }
 #[tauri::command]
 fn new_thread(app: tauri::AppHandle, _state: State<'_, SharedState>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url("t3code://new", None::<String>)
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn open_t3_code(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if std::process::Command::new("open")
+            .args(["-b", "com.t3tools.t3code"])
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            return Ok(());
+        }
+    }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
         .open_url("t3code://new", None::<String>)
@@ -3159,7 +3327,7 @@ fn make_tray(app: &mut tauri::App) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
-    tray_status::update(app.handle(), &threads::ThreadSummary::new(&[], false));
+    tray_status::update(app.handle(), &threads::ThreadSummary::new(&[], false), None);
     Ok(())
 }
 fn main() {
@@ -3169,6 +3337,22 @@ fn main() {
         base_dir: base.clone(),
     };
     let fixture = fixture_or_env("T3_BAR_FIXTURE_STATE").is_some();
+    #[cfg(target_os = "macos")]
+    if !fixture && std::env::args().any(|arg| arg == "--if-t3-running") {
+        let mut online = config.is_server_online();
+        if !online {
+            for _ in 0..12 {
+                thread::sleep(Duration::from_millis(200));
+                if config.is_server_online() {
+                    online = true;
+                    break;
+                }
+            }
+        }
+        if !online {
+            std::process::exit(0);
+        }
+    }
     let settings_file = settings_path(&base);
     let (settings, mut startup_error) = match SettingsStore::load(settings_file.clone()) {
         Ok(settings) => (settings, None),
@@ -3251,7 +3435,10 @@ fn main() {
         limits_busy: Default::default(),
     });
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            if argv.iter().any(|arg| arg == "--if-t3-running") {
+                return;
+            }
             let handle = app.clone();
             record_failure(
                 "single_instance_dispatch",
@@ -3274,10 +3461,13 @@ fn main() {
             resize_panel,
             hide_panel,
             set_setting,
+            set_menu_bar_mode,
+            set_menu_bar_limits,
             set_environment_selection,
             quit_app,
             thread_action,
             new_thread,
+            open_t3_code,
             get_preview,
             open_limit_link,
             probe_environment,
@@ -3349,6 +3539,15 @@ fn main() {
                 }
             })?;
             updates::initialize(app.handle());
+            #[cfg(target_os = "macos")]
+            {
+                let launch_with_t3 = state
+                    .hub
+                    .lock()
+                    .map(|hub| hub.settings().launch_with_t3_code)
+                    .unwrap_or(true);
+                launch_macos::sync(&state.config.base_dir, launch_with_t3, state.fixture);
+            }
             if state.fixture && fixture_or_env("T3_BAR_FIXTURE_OPEN").as_deref() == Some("1") {
                 let handle = app.handle().clone();
                 thread::spawn(move || {
@@ -3743,7 +3942,7 @@ mod tests {
     fn panel_height_is_bounded_to_native_panel_contract() {
         assert_eq!(panel_height(20.0), 80.0);
         assert_eq!(panel_height(320.0), 320.0);
-        assert_eq!(panel_height(900.0), 560.0);
+        assert_eq!(panel_height(900.0), 620.0);
     }
     #[test]
     fn fixture_keyring_cannot_select_production_or_arbitrary_namespaces() {

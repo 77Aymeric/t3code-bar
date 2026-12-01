@@ -15,6 +15,7 @@ impl AttentionAlert {
             ThreadStatus::Request => "Guest request",
             ThreadStatus::Limited => "Usage limit reached",
             ThreadStatus::Failed => "Failed needed",
+            ThreadStatus::Done => "Task completed",
             _ => "Attention needed",
         }
     }
@@ -41,6 +42,9 @@ impl AttentionTracker {
         threads
             .into_iter()
             .filter_map(|(id, title, status)| {
+                let prev = previous.get(id).copied();
+                let completed = status == ThreadStatus::Done
+                    && matches!(prev, Some(ThreadStatus::Working | ThreadStatus::Goal));
                 let needs_alert = matches!(
                     status,
                     ThreadStatus::Approval
@@ -49,7 +53,7 @@ impl AttentionTracker {
                         | ThreadStatus::Failed
                         | ThreadStatus::Limited
                 );
-                (needs_alert && previous.get(id) != Some(&status)).then(|| AttentionAlert {
+                ((completed || (needs_alert && prev != Some(status)))).then(|| AttentionAlert {
                     thread_id: id.into(),
                     body: title.into(),
                     status,

@@ -23,6 +23,9 @@ extern "C" {
 }
 
 const NONACTIVATING_PANEL: i32 = 1 << 7;
+const PANEL_WIDTH: f64 = 388.0;
+const PANEL_DEFAULT_HEIGHT: f64 = 620.0;
+const PANEL_CORNER_RADIUS: f64 = 18.0;
 
 pub fn prepare_runtime() {}
 
@@ -124,13 +127,69 @@ extern "C" fn can_become_key(_: &Object, _: Sel) -> BOOL {
     YES
 }
 
+unsafe fn install_glass_surface(panel: id) {
+    let content: id = msg_send![panel, contentView];
+    if content == nil {
+        return;
+    }
+    let bounds: NSRect = msg_send![content, bounds];
+    let _: () = msg_send![panel, setOpaque: cocoa::base::NO];
+    let clear: id = msg_send![class!(NSColor), clearColor];
+    let _: () = msg_send![panel, setBackgroundColor: clear];
+    let _: () = msg_send![content, setWantsLayer: YES];
+    let layer: id = msg_send![content, layer];
+    if layer != nil {
+        let _: () = msg_send![layer, setBackgroundColor: nil];
+        let _: () = msg_send![layer, setCornerRadius: PANEL_CORNER_RADIUS];
+        let _: () = msg_send![layer, setMasksToBounds: YES];
+    }
+    if let Some(glass_class) = objc::runtime::Class::get("NSGlassEffectView") {
+        let glass: id = msg_send![glass_class, alloc];
+        let glass: id = msg_send![glass, initWithFrame: bounds];
+        if glass != nil {
+            let retained_content = objc::rc::StrongPtr::retain(content);
+            let _: () = msg_send![glass, setCornerRadius: PANEL_CORNER_RADIUS];
+            let _: () = msg_send![glass, setStyle: 0i64]; // NSGlassEffectViewStyleRegular
+            let _: () = msg_send![glass, setAutoresizingMask: 18u64];
+            let _: () = msg_send![glass, setWantsLayer: YES];
+            let glass_layer: id = msg_send![glass, layer];
+            if glass_layer != nil {
+                let _: () = msg_send![glass_layer, setCornerRadius: PANEL_CORNER_RADIUS];
+                let _: () = msg_send![glass_layer, setMasksToBounds: YES];
+            }
+            let _: () = msg_send![*retained_content, setAutoresizingMask: 18u64];
+            let _: () = msg_send![panel, setContentView: glass];
+            let _: () = msg_send![glass, setContentView: *retained_content];
+            let _: () = msg_send![panel, invalidateShadow];
+            return;
+        }
+    }
+    let effect: id = msg_send![class!(NSVisualEffectView), alloc];
+    let effect: id = msg_send![effect, initWithFrame: bounds];
+    if effect != nil {
+        let _: () = msg_send![effect, setMaterial: 6i64]; // NSVisualEffectMaterialPopover
+        let _: () = msg_send![effect, setBlendingMode: 0i64]; // NSVisualEffectBlendingModeBehindWindow
+        let _: () = msg_send![effect, setState: 1i64]; // NSVisualEffectStateActive
+        let _: () = msg_send![effect, setAutoresizingMask: 18u64];
+        let _: () = msg_send![effect, setWantsLayer: YES];
+        let effect_layer: id = msg_send![effect, layer];
+        if effect_layer != nil {
+            let _: () = msg_send![effect_layer, setCornerRadius: PANEL_CORNER_RADIUS];
+            let _: () = msg_send![effect_layer, setMasksToBounds: YES];
+        }
+        let _: () = msg_send![content, addSubview: effect positioned: -1isize relativeTo: nil];
+        let _: () = msg_send![panel, invalidateShadow];
+    }
+}
+
 pub fn initialize(app: &mut tauri::App) -> tauri::Result<()> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     let window = tauri::window::WindowBuilder::new(app, "main")
         .title("T3 Code Bar")
-        .inner_size(320.0, 560.0)
+        .inner_size(PANEL_WIDTH, PANEL_DEFAULT_HEIGHT)
         .visible(false)
         .decorations(false)
+        .transparent(true)
         .resizable(false)
         .skip_taskbar(true)
         .build()?;
@@ -160,21 +219,21 @@ pub fn initialize(app: &mut tauri::App) -> tauri::Result<()> {
         let clear: id = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![panel, setBackgroundColor: clear];
         let _: () = msg_send![panel, setHasShadow: YES];
-        let content: id = msg_send![panel, contentView];
-        let _: () = msg_send![content, setWantsLayer: YES];
-        let layer: id = msg_send![content, layer];
-        let _: () = msg_send![layer, setCornerRadius: 13.0f64];
-        let _: () = msg_send![layer, setMasksToBounds: YES];
         let behavior = NSWindowCollectionBehavior::NSWindowCollectionBehaviorCanJoinAllSpaces
             | NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenAuxiliary;
         let _: () = msg_send![panel, setCollectionBehavior: behavior];
     }
     window.add_child(
         tauri::webview::WebviewBuilder::new("main", tauri::WebviewUrl::App("index.html".into()))
+            .transparent(true)
             .auto_resize(),
         tauri::LogicalPosition::new(0.0, 0.0),
-        tauri::LogicalSize::new(320.0, 560.0),
+        tauri::LogicalSize::new(PANEL_WIDTH, PANEL_DEFAULT_HEIGHT),
     )?;
+    unsafe {
+        let panel = native_panel().map_err(std::io::Error::other)?;
+        install_glass_surface(panel);
+    }
     let handle = app.handle().clone();
     let handler = ConcreteBlock::new(move |_event: id| {
         if !crate::PANEL.load(Ordering::SeqCst) {
@@ -291,9 +350,10 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     if crate::PANEL.load(Ordering::SeqCst) {
         let (tray, screen) = tray_geometry(app)?;
         let height = crate::PANEL_HEIGHT.load(Ordering::Acquire) as f64;
-        let frame = anchored_frame(tray, screen, 320.0, height);
+        let frame = anchored_frame(tray, screen, PANEL_WIDTH, height);
         unsafe {
             let _: () = msg_send![panel, setFrame: frame display: YES];
+            let _: () = msg_send![panel, invalidateShadow];
             let _: () = msg_send![panel, makeKeyAndOrderFront: nil];
         }
         crate::record(
@@ -341,9 +401,16 @@ pub fn resize(_window: &tauri::Window, height: u32) -> Result<(), String> {
     let panel = native_panel()?;
     unsafe {
         let mut frame: NSRect = msg_send![panel, frame];
-        frame.origin.y += frame.size.height - height as f64;
-        frame.size = NSSize::new(320.0, height as f64);
-        let _: () = msg_send![panel, setFrame: frame display: YES];
+        let target_height = height as f64;
+        if (frame.size.height - target_height).abs() < 0.5
+            && (frame.size.width - PANEL_WIDTH).abs() < 0.5
+        {
+            return Ok(());
+        }
+        frame.origin.y += frame.size.height - target_height;
+        frame.size = NSSize::new(PANEL_WIDTH, target_height);
+        let _: () = msg_send![panel, setFrame: frame display: YES animate: cocoa::base::NO];
+        let _: () = msg_send![panel, invalidateShadow];
     }
     Ok(())
 }
@@ -375,10 +442,10 @@ mod tests {
     fn anchored_frame_stays_under_tray() {
         let screen = NSRect::new(NSPoint::new(100.0, 50.0), NSSize::new(1200.0, 800.0));
         let tray = NSRect::new(NSPoint::new(620.0, 820.0), NSSize::new(24.0, 22.0));
-        let frame = anchored_frame(tray, screen, 320.0, 560.0);
-        assert!((frame.size.width - 320.0).abs() < f64::EPSILON);
+        let frame = anchored_frame(tray, screen, 360.0, 560.0);
+        assert!((frame.size.width - 360.0).abs() < f64::EPSILON);
         assert!((frame.size.height - 560.0).abs() < f64::EPSILON);
-        assert!((frame.origin.x - 472.0).abs() < f64::EPSILON);
+        assert!((frame.origin.x - 452.0).abs() < f64::EPSILON);
         assert!((frame.origin.y - 256.0).abs() < f64::EPSILON);
     }
 

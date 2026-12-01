@@ -1,6 +1,6 @@
 import { chartModel, nearestColumn } from './chart';
 import { resolveProvider, uniqueProviders, statusIcons } from './providers';
-import { limitAgo, limitReset, limitsStaleness } from './limits-format';
+import { limitAgo, limitColor, limitReset, limitResetExact, limitsStaleness } from './limits-format';
 import { ProjectBadge } from './ProjectBadge';
 import { EnvironmentMachineIcon } from './EnvironmentMachineIcon';
 import { MiddleText } from './middle-text';
@@ -13,6 +13,10 @@ import { compact, currency, duration, providerStyles, relative, until } from './
 import { costProviderDetail, footnotes, modelRows, sessions, slices, tokenProviderDetail, unpricedNote, usageProviderIcon, usageProviderLabel, visibleModels, modelToggleTitle, type Slice } from './usage-presentation';
 
 function ProviderIcon({ kind }: { kind: string }) {
+  const lower = kind.toLowerCase();
+  if (lower === 'copilot' || lower.includes('github')) {
+    return <svg className="provider-icon" viewBox="0 0 24 24" fill="currentColor" aria-label="GitHub Copilot"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.25 10.25 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z" /></svg>;
+  }
   const resolved = resolveProvider(kind);
   return resolved === 'unknown' ? <span className="provider-letter" title={kind}>{kind.slice(0, 2).toUpperCase()}</span> : <img className="provider-icon" src={`/icons/${resolved}.${resolved === 'antigravity' ? 'png' : 'svg'}`} alt={kind} />;
 }
@@ -26,6 +30,34 @@ function providerRunLabel(providers: string[], modelName: string | null): string
 function ProviderIcons({ providers, modelName }: { providers: string[]; modelName: string | null }) {
   const label = providerRunLabel(providers, modelName);
   return <span className="providers" title={label} aria-label={label}>{uniqueProviders(providers).map(kind => <ProviderIcon key={kind} kind={kind === 'unknown' ? providers.find(p => resolveProvider(p) === 'unknown') ?? '?' : kind} />)}</span>;
+}
+
+const DASHBOARD_STATUS_RANK: Record<ThreadItem['status'], number> = {
+  Approval: 0,
+  Input: 1,
+  Request: 2,
+  Woke: 3,
+  Working: 4,
+  Goal: 4,
+  Failed: 5,
+  Limited: 5,
+  Done: 6,
+  Waiting: 7,
+  Settled: 8,
+};
+
+function sortThreadsForDashboard(threads: ThreadItem[]): ThreadItem[] {
+  return threads
+    .map((thread, index) => ({ thread, index }))
+    .sort((a, b) => (DASHBOARD_STATUS_RANK[a.thread.status] ?? 9) - (DASHBOARD_STATUS_RANK[b.thread.status] ?? 9) || a.index - b.index)
+    .map(entry => entry.thread);
+}
+
+function formatResetWithExact(resetAt: string | null, now: number): string | null {
+  const rel = limitReset(resetAt, now);
+  if (!rel) return null;
+  const exact = limitResetExact(resetAt, now);
+  return exact ? `${rel} · ${exact}` : rel;
 }
 
 function Notice({ children, warning = false }: { children: ReactNode; warning?: boolean }) {
@@ -46,6 +78,24 @@ export function App() {
   const [metric, setMetric] = useState<Metric>('cost');
   const [period, setPeriod] = useState<Period>('24h');
   const [threadGeneration, setThreadGeneration] = useState(0);
+  const [tasksOpen, setTasksOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('t3bar.tasksOpen') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const toggleTasks = useCallback(() => {
+    setTasksOpen(open => {
+      const next = !open;
+      try {
+        window.localStorage.setItem('t3bar.tasksOpen', String(next));
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      return next;
+    });
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [context, setContext] = useState<{ thread: ThreadItem } | null>(null);
   const hasThreadAccess = snapshot !== null && (snapshot.localConnection.paired || snapshot.connection.paired || snapshot.environments.some(environment =>
@@ -74,16 +124,24 @@ export function App() {
       void invoke('update_prompt_shown', { offerId: update.offerId, version: update.version });
     }
   }, [hasThreadAccess, screen, connectionSettings, snapshot?.update.offerId, snapshot?.update.version, snapshot?.update.canInstall]);
+  const lastPanelHeight = useRef<number>(0);
+  const syncPanelHeight = useCallback(() => {
+    if (!root.current) return;
+    const next = Math.ceil(root.current.getBoundingClientRect().height);
+    if (next > 0 && next !== lastPanelHeight.current) {
+      lastPanelHeight.current = next;
+      void invoke('resize_panel', { height: next }).catch(() => {});
+    }
+  }, []);
+  useLayoutEffect(() => {
+    syncPanelHeight();
+  }, [tasksOpen, screen, snapshot?.limits, snapshot?.threads.length, syncPanelHeight]);
   useEffect(() => {
     if (!root.current) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const observer = new ResizeObserver(entries => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { void invoke('resize_panel', { height: Math.ceil(entries[0].contentRect.height) }).catch(() => {}); }, 40);
-    });
+    const observer = new ResizeObserver(() => { syncPanelHeight(); });
     observer.observe(root.current);
-    return () => { observer.disconnect(); clearTimeout(timer); };
-  }, []);
+    return () => { observer.disconnect(); };
+  }, [syncPanelHeight]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -101,15 +159,57 @@ export function App() {
     {!snapshot ? <Empty title={error ? 'Could not load T3 Code Bar' : 'Reading T3 Code data…'}><button onClick={() => { void invoke<AppSnapshot>('get_snapshot').then(setSnapshot).catch(e => setError(String(e))); }}>Retry</button></Empty>
     : !hasThreadAccess ? <div className="onboarding"><h1>Connect to T3 Code</h1><Notice>Paste a pairing link from the environment you want to connect. It can be on this computer or another machine.</Notice><PairingLinkConnection act={act} /></div>
     : screen === 'settings' ? <><header><button aria-label={connectionSettings ? 'Back to settings' : 'Back to threads'} onClick={() => connectionSettings ? setConnectionSettings(false) : setScreen('threads')}><Chevron /></button><strong>{connectionSettings ? 'Local connection' : 'Settings'}</strong></header>{connectionSettings ? <LocalConnectionSettings snapshot={snapshot} act={act} /> : <SettingsPage snapshot={snapshot} act={act} onManageConnection={() => setConnectionSettings(true)} />}</>
-    : screen === 'threads' ? <>
-      <EnvironmentPicker snapshot={snapshot} act={act} />
-      <main key={threadGeneration} className="threads scroll">
-        {snapshot.threadError && <Notice warning>{snapshot.threadError}</Notice>}
-        {!snapshot.online && <Notice>T3 Code offline · showing saved threads</Notice>}
+    : screen === 'threads' ? (() => {
+      const nowMs = Date.parse(snapshot.now);
+      const runningCount = snapshot.threads.filter(thread => ['Working', 'Goal'].includes(thread.status)).length;
+      const attentionCount = snapshot.threads.filter(thread => ['Approval', 'Input', 'Request', 'Woke', 'Failed', 'Limited'].includes(thread.status)).length;
+      const orderedThreads = sortThreadsForDashboard(snapshot.threads);
+      return <>
+        <div className="dashboard-header">
+          <div className="dashboard-brand">
+            <strong>T3 Code</strong>
+            <span className="dashboard-connection"><i className={snapshot.online ? 'connected' : ''} aria-hidden="true" />{snapshot.online ? (snapshot.environments.length > 1 ? 'Connected' : 'Connected · Local') : 'Offline'}</span>
+          </div>
+          <div className="dashboard-header-actions">
+            <button className="usage-link" aria-label="Usage" title="Usage" onClick={() => setScreen('usage')}><svg className="usage-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21v-6M12 21V3M19 21V9" /></svg></button>
+            <button className="settings-button" aria-label="Settings" title="Settings" onClick={() => setScreen('settings')}><svg className="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2 2 0 0 1 4.66 0 2 2 0 0 0 2.88 1.66 2 2 0 0 1 2.33 4.04 2 2 0 0 0 0 3.32 2 2 0 0 1-2.33 4.04 2 2 0 0 0-2.88 1.66 2 2 0 0 1-4.66 0 2 2 0 0 0-2.88-1.66 2 2 0 0 1-2.33-4.04 2 2 0 0 0 0-3.32A2 2 0 0 1 6.79 5.8a2 2 0 0 0 2.88-1.66"/><circle cx="12" cy="12" r="3" /></svg></button>
+          </div>
+        </div>
+        <EnvironmentPicker snapshot={snapshot} act={act} />
+        <section className="dashboard-limits" aria-label="Usage limits">
+          <div className="dashboard-section-heading limits-title-row"><strong>Usage limits</strong><span>{snapshot.limits?.checkedAt ? `Updated ${limitAgo(snapshot.limits.checkedAt, nowMs)}` : 'Waiting for provider data'}</span></div>
+          {snapshot.limits ? <div className="limits-compact"><Limits groups={snapshot.limits.groups} snapshot={snapshot} act={act} compact /></div> : <p className="dashboard-empty">No quota data reported by T3 Code yet.</p>}
+        </section>
+        <button
+          type="button"
+          className="dashboard-section-heading task-heading task-heading-toggle"
+          aria-expanded={tasksOpen}
+          onClick={toggleTasks}
+        >
+          <span className="task-heading-label">
+            <svg className={`task-chevron${tasksOpen ? ' open' : ''}`} viewBox="0 0 12 12" aria-hidden="true"><path d="m4.5 2.5 4 3.5-4 3.5" /></svg>
+            <strong>TASKS</strong>
+          </span>
+          <span className="task-heading-meta">
+            {snapshot.online
+              ? (runningCount > 0 || attentionCount > 0
+                ? `${runningCount} running${attentionCount > 0 ? ` · ${attentionCount} attention` : ''}`
+                : `${orderedThreads.length} ${orderedThreads.length === 1 ? 'task' : 'tasks'}`)
+              : `${orderedThreads.length} saved`}
+          </span>
+        </button>
+        {tasksOpen && <main key={threadGeneration} className="threads scroll">
+          {snapshot.threadError && <Notice warning>{snapshot.threadError}</Notice>}
+          {!snapshot.online && <Notice>T3 Code offline · showing saved threads</Notice>}
 
-        {snapshot.loading ? <Empty title="Reading T3 Code data…" /> : snapshot.threads.length === 0 ? <Empty title="Your inbox is clear">No active threads. <button className="text-button" onClick={() => void act('new_thread')}>New thread</button></Empty> : snapshot.threads.map(thread => <ThreadRow key={JSON.stringify(thread.thread)} thread={thread} environment={snapshot.environments.find(environment => environment.id === thread.thread.environmentId)} now={Date.parse(snapshot.now)} online={snapshot.environments.find(environment => environment.id === thread.thread.environmentId)?.status === 'online'} revision={snapshot.revision} previews={snapshot.settings.showsPreviews} onOpen={() => void act('thread_action', { thread: thread.thread, action: 'open' })} onContext={() => setContext({ thread })} />)}
-      </main><footer aria-label="Bar navigation"><button className="usage-link" aria-label="Usage" title="Usage" onClick={() => setScreen('usage')}><svg className="usage-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21v-6M12 21V3M19 21V9" /></svg></button><button className="settings-button" aria-label="Settings" title="Settings" onClick={() => setScreen('settings')}><svg className="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2 2 0 0 1 4.66 0 2 2 0 0 0 2.88 1.66 2 2 0 0 1 2.33 4.04 2 2 0 0 0 0 3.32 2 2 0 0 1-2.33 4.04 2 2 0 0 0-2.88 1.66 2 2 0 0 1-4.66 0 2 2 0 0 0-2.88-1.66 2 2 0 0 1-2.33-4.04 2 2 0 0 0 0-3.32A2 2 0 0 1 6.79 5.8a2 2 0 0 0 2.88-1.66"/><circle cx="12" cy="12" r="3" /></svg></button></footer>
-    </> : <>
+          {snapshot.loading ? <Empty title="Reading T3 Code data…" /> : orderedThreads.length === 0 ? <Empty title="Your inbox is clear">No active threads. <button className="text-button" onClick={() => void act('new_thread')}>New thread</button></Empty> : orderedThreads.map(thread => <ThreadRow key={JSON.stringify(thread.thread)} thread={thread} environment={snapshot.environments.find(environment => environment.id === thread.thread.environmentId)} now={nowMs} online={snapshot.environments.find(environment => environment.id === thread.thread.environmentId)?.status === 'online'} revision={snapshot.revision} previews={snapshot.settings.showsPreviews} onOpen={() => void act('thread_action', { thread: thread.thread, action: 'open' })} onContext={() => setContext({ thread })} />)}
+        </main>}
+        <footer aria-label="Bar navigation">
+          <span className="footer-updated">{snapshot.limits?.checkedAt ? `Updated ${limitAgo(snapshot.limits.checkedAt, nowMs)}` : 'Linked to T3 Code'}</span>
+          <button className="open-t3-button" onClick={() => void act('open_t3_code')}>Open T3 Code ↗</button>
+        </footer>
+      </>;
+    })() : <>
       {!snapshot.connection.connected && <div className="disconnected-banner" title={snapshot.connection.message}><svg className="disconnected-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 9a16 16 0 0 1 22 0M5 13a10 10 0 0 1 14 0M9 17a4 4 0 0 1 6 0M3 3l18 18" /></svg><span>{['failed', 'restoring', 'credentialUnavailable'].includes(snapshot.connection.status) ? snapshot.connection.message : snapshot.connection.updatedAt ? `Disconnected · updated ${limitAgo(snapshot.connection.updatedAt, Date.parse(snapshot.now))}` : 'Disconnected · showing saved data'}</span></div>}
       <header><button aria-label="Back to threads" onClick={() => setScreen('threads')}><Chevron /></button><strong>Usage</strong>{metric !== 'limits' && <div className="segments periods" aria-label="Usage period">{(['24h', '7d', '30d', '90d'] as Period[]).map(p => <button key={p} aria-pressed={period === p} onClick={() => setPeriod(p)}>{p}</button>)}</div>}</header>
       <EnvironmentPicker snapshot={snapshot} act={act} />
@@ -176,7 +276,11 @@ function SettingsPage({ snapshot, act, onManageConnection }: { snapshot: AppSnap
     <section><h2>Preferences</h2>
       {toggle('Notifications', 'notificationsMuted', !snapshot.settings.notificationsMuted, false, true)}
       {toggle('Hover previews', 'showsPreviews', snapshot.settings.showsPreviews)}
+      {toggle('Launch when T3 Code starts', 'launchWithT3Code', snapshot.settings.launchWithT3Code)}
+      {toggle('Quit when T3 Code closes', 'quitWithT3Code', snapshot.settings.quitWithT3Code)}
+      <Notice>Starts quietly in the menu bar when T3 Code launches, never on its own at macOS startup.</Notice>
     </section>
+    <section><h2>Menu bar</h2><MenuBarPreferences snapshot={snapshot} act={act} /></section>
     <section><h2>Updates</h2>
       {toggle('Check automatically', 'automaticallyChecksForUpdates', snapshot.settings.automaticallyChecksForUpdates, unavailable || updateBusy)}
       {toggle('Install without asking', 'installsWithoutAsking', snapshot.settings.installsWithoutAsking, unavailable || updateBusy || !snapshot.settings.automaticallyChecksForUpdates)}
@@ -185,6 +289,38 @@ function SettingsPage({ snapshot, act, onManageConnection }: { snapshot: AppSnap
     </section>
     <div className="settings-bottom"><button onClick={() => void act('quit_app')}>Quit T3 Code Bar</button><span className="version">v{snapshot.version}</span></div>
   </main>;
+}
+
+function MenuBarPreferences({ snapshot, act }: { snapshot: AppSnapshot; act: Act }) {
+  const options = (snapshot.limits?.groups ?? []).flatMap(group => group.rows.map(row => {
+    const singleAccount = row.members.length === 1 ? row.members[0]?.label : null;
+    const rawPrefix = singleAccount && singleAccount.toLowerCase() !== group.label.toLowerCase()
+      ? singleAccount
+      : group.label;
+    const prefix = cleanQuotaDisplayName(rawPrefix, group.driver);
+    return {
+      id: `${group.driver}:${row.id}`,
+      label: `${prefix} · ${row.label}`,
+      remaining: row.remainingPercent,
+    };
+  }));
+  const allIds = options.map(option => option.id);
+  const selectedIds = snapshot.settings.menuBarLimitIds ?? allIds;
+  const setMode = (mode: string) => { void act('set_menu_bar_mode', { mode }); };
+  const toggleLimit = (id: string, checked: boolean) => {
+    const next = new Set(selectedIds);
+    if (checked) next.add(id); else next.delete(id);
+    void act('set_menu_bar_limits', { ids: [...next] });
+  };
+  return <>
+    <label className="menu-bar-mode"><span>Visible in the menu bar</span><select value={snapshot.settings.menuBarMode} onChange={event => setMode(event.target.value)}>
+      <option value="minimal">Minimal · task badge</option><option value="quotas">Quotas · remaining percentages</option><option value="complete">Complete · running tasks + quotas</option>
+    </select></label>
+    <p className="notice">Quota values are read from T3 Code’s saved provider check; Bar does not contact providers.</p>
+    <fieldset className="menu-bar-limit-options"><legend>Quotas shown · {options.length ? 'all selected by default' : 'no quota data yet'}</legend>
+      {options.map(option => <label key={option.id}><input type="checkbox" checked={selectedIds.includes(option.id)} onChange={event => toggleLimit(option.id, event.target.checked)} /><span>{option.label}</span><strong>{option.remaining}%</strong></label>)}
+    </fieldset>
+  </>;
 }
 
 function LocalConnectionSettings({ snapshot, act }: { snapshot: AppSnapshot; act: Act }) {
@@ -328,8 +464,8 @@ function ThreadRow({ thread, environment, now, online, previews, revision, onOpe
   return <div className="thread-wrapper" data-in-flight={inFlight || undefined} data-receded={receded || undefined} data-status={status} onMouseEnter={hover} onMouseLeave={cancel}>
     <button className="thread-row" onClick={onOpen} onContextMenu={e => { e.preventDefault(); cancel(); onContext(); }} aria-label={`${thread.title}, in ${thread.projectTitle}, ${environment?.label ?? thread.thread.environmentId}${thread.branch ? `, on branch ${thread.branch}` : ''}${status !== 'Settled' ? `, ${status}` : ''}`}>
       <div className="project-line">{environment && !environment.isLocal && <EnvironmentMachineIcon kind={environment.machine} source={environment.label} />}<ProjectBadge title={thread.projectTitle} icon={thread.projectIcon} favicon={thread.projectFavicon} />{thread.isPinned && <svg className="pin" viewBox="0 0 24 24" aria-label="Pinned"><path fill="currentColor" d="M14 2 22 10 19 11 16 14 16 17 14 19 10 15 4 21 3 20 9 14 5 10 7 8 10 8 13 5Z" /></svg>}<span className="project-title">{thread.projectTitle}</span>{status === 'Settled' ? <time title="Last activity">{relative(thread.latestUserMessageAt ?? thread.updatedAt, now)}</time> : <span className={`status status-${status.toLowerCase()}`} title={status === 'Limited' ? `Usage limit reached${suffix ? `. Resets in ${suffix}` : ''}` : status === 'Done' && thread.latestRunCompletedAt ? `Done · ${new Date(thread.latestRunCompletedAt).toLocaleString()}` : status}><i style={{ maskImage: `url(/icons/Lucide-${statusIcons[status]}.svg)`, WebkitMaskImage: `url(/icons/Lucide-${statusIcons[status]}.svg)` }} />{status}{suffix && <small>{status === 'Limited' ? `· ${suffix}` : suffix}</small>}</span>}</div>
-      <div className="title-line"><div className="thread-title">{thread.title}</div>{!thread.branch?.trim() && <ProviderIcons providers={thread.providers} modelName={thread.modelName} />}</div>
-      {!!thread.branch?.trim() && <div className="branch-line"><span className="branch">{thread.branch}</span><ProviderIcons providers={thread.providers} modelName={thread.modelName} /></div>}
+      <div className="title-line"><div className="thread-title">{thread.title}</div>{!thread.branch?.trim() && <span className="thread-meta">{thread.modelName?.trim() && <span className="thread-model">{thread.modelName.trim()}</span>}<ProviderIcons providers={thread.providers} modelName={thread.modelName} /></span>}</div>
+      {!!thread.branch?.trim() && <div className="branch-line"><span className="branch">{thread.branch}</span><span className="thread-meta">{thread.modelName?.trim() && <span className="thread-model">{thread.modelName.trim()}</span>}<ProviderIcons providers={thread.providers} modelName={thread.modelName} /></span></div>}
       {preview && <div className="preview" role="tooltip"><p>{preview.text}</p>{preview.updatedAt && <time>Last reply · {relative(preview.updatedAt, now) === 'now' ? 'just now' : `${relative(preview.updatedAt, now)} ago`}</time>}</div>}
     </button>
   </div>;
@@ -390,33 +526,332 @@ function Breakdown({ title, parts, aside }: { title: string; parts: Slice[]; asi
   return <section className="usage-breakdown"><h2>{title}{aside && <small>{aside}</small>}</h2><div className="breakdown-bar">{parts.map(part => <span key={part.label} style={{ flexGrow: part.amount, opacity: part.opacity }} />)}</div><div className="breakdown-legend">{parts.map(part => <div key={part.label}><i style={{ opacity: part.opacity }} /><span>{part.label}</span><strong>{part.text}</strong></div>)}</div></section>;
 }
 
+const OUTER_RING_RADIUS = 32;
+const OUTER_RING_CIRCUMFERENCE = 2 * Math.PI * OUTER_RING_RADIUS;
+const INNER_RING_RADIUS = 25;
+const INNER_RING_CIRCUMFERENCE = 2 * Math.PI * INNER_RING_RADIUS;
+
+function cleanQuotaDisplayName(raw: string, driver: string): string {
+  let cleaned = raw
+    .trim()
+    .replace(/\s*[-_]\s*local$/i, '')
+    .replace(/\s*\(local\)$/i, '')
+    .replace(/\s*[·•]\s*local$/i, '')
+    .replace(/\s+local$/i, '')
+    .replace(/^antigravity\s*[·•-]\s*/i, '')
+    .trim();
+  const lower = cleaned.toLowerCase();
+  if (lower === 'codex' || lower === 'openai codex' || lower === 'openai') return 'Codex';
+  if (lower === 'copilot' || lower === 'github copilot') return 'GitHub Copilot';
+  if (lower === 'claude' || lower === 'claude code' || lower === 'anthropic') return 'Claude';
+  if (lower === 'antigravity') return 'Antigravity';
+  if (!cleaned) {
+    const driverLower = driver.toLowerCase();
+    if (driverLower.includes('codex') || driverLower.includes('openai')) return 'Codex';
+    if (driverLower.includes('copilot')) return 'GitHub Copilot';
+    if (driverLower.includes('claude')) return 'Claude';
+    return driver;
+  }
+  return cleaned;
+}
+
+function resolveRingIcons(driver: string, name: string, rawLabel: string): string[] {
+  const combined = `${name} ${rawLabel}`.toLowerCase();
+  const hasClaude = combined.includes('claude') || combined.includes('anthropic');
+  const hasOpenAi = combined.includes('gpt') || combined.includes('openai') || combined.includes('codex');
+  if (hasClaude && hasOpenAi) return ['claude', 'openai'];
+  if (combined.includes('copilot') || combined.includes('github')) return ['copilot'];
+  if (combined.includes('gemini')) return ['gemini'];
+  if (hasClaude) return ['claude'];
+  if (hasOpenAi) return ['openai'];
+  return [driver];
+}
+
+function isWeeklyWindow(id: string, label: string): boolean {
+  const text = `${id} ${label}`.toLowerCase();
+  return text.includes('week') || text.includes('7d') || text.includes('7-day') || text.includes('7 day');
+}
+
+function shortResetDuration(resetAt: string | null, nowMs: number): string | null {
+  const rel = limitReset(resetAt, nowMs);
+  if (!rel) return null;
+  return rel.replace(/^resets in\s+/i, '').replace(/^resets\s+/i, '');
+}
+
+type ConcentricQuotaItem = {
+  key: string;
+  icons: string[];
+  name: string;
+  primaryPercent: number;
+  primaryResetAt: string | null;
+  primaryLabel: string;
+  secondaryPercent: number | null;
+  secondaryResetAt: string | null;
+  secondaryLabel: string | null;
+};
+
+function buildConcentricQuotas(groups: LimitGroup[]): ConcentricQuotaItem[] {
+  type RawEntry = {
+    key: string;
+    driver: string;
+    rawLabel: string;
+    name: string;
+    rowId: string;
+    rowLabel: string;
+    remainingPercent: number;
+    resetAt: string | null;
+    weekly: boolean;
+  };
+  const entries: RawEntry[] = [];
+  for (const group of groups) {
+    for (const row of group.rows) {
+      const weekly = isWeeklyWindow(row.id, row.label);
+      if (row.members.length > 1) {
+        row.members.forEach((member, index) => {
+          const name = cleanQuotaDisplayName(member.label, group.driver);
+          entries.push({
+            key: `${group.driver}:${name.toLowerCase()}:${index}`,
+            driver: group.driver,
+            rawLabel: `${group.label} ${member.label}`,
+            name,
+            rowId: row.id,
+            rowLabel: row.label,
+            remainingPercent: member.remainingPercent,
+            resetAt: member.resetAt,
+            weekly,
+          });
+        });
+      } else {
+        const single = row.members.length === 1 ? row.members[0] : null;
+        const rawSource = single?.label && single.label.toLowerCase() !== group.label.toLowerCase()
+          ? single.label
+          : group.label;
+        const name = cleanQuotaDisplayName(rawSource, group.driver);
+        entries.push({
+          key: `${group.driver}:${name.toLowerCase()}`,
+          driver: group.driver,
+          rawLabel: `${group.label} ${single?.label ?? ''}`.trim(),
+          name,
+          rowId: row.id,
+          rowLabel: row.label,
+          remainingPercent: single ? single.remainingPercent : row.remainingPercent,
+          resetAt: single ? single.resetAt : row.resetAt,
+          weekly,
+        });
+      }
+    }
+  }
+
+  const buckets = new Map<string, RawEntry[]>();
+  for (const entry of entries) {
+    const bucketKey = `${entry.driver.toLowerCase()}::${entry.name.toLowerCase()}`;
+    const list = buckets.get(bucketKey);
+    if (list) list.push(entry);
+    else buckets.set(bucketKey, [entry]);
+  }
+
+  const items: ConcentricQuotaItem[] = [];
+  for (const [bucketKey, list] of buckets) {
+    const weeklyEntry = list.find(e => e.weekly) ?? null;
+    const sessionEntry = list.find(e => !e.weekly) ?? null;
+    if (sessionEntry && weeklyEntry) {
+      items.push({
+        key: bucketKey,
+        icons: resolveRingIcons(sessionEntry.driver, sessionEntry.name, sessionEntry.rawLabel),
+        name: sessionEntry.name,
+        primaryPercent: sessionEntry.remainingPercent,
+        primaryResetAt: sessionEntry.resetAt,
+        primaryLabel: sessionEntry.rowLabel,
+        secondaryPercent: weeklyEntry.remainingPercent,
+        secondaryResetAt: weeklyEntry.resetAt,
+        secondaryLabel: weeklyEntry.rowLabel,
+      });
+      for (const extra of list) {
+        if (extra === sessionEntry || extra === weeklyEntry) continue;
+        items.push({
+          key: `${bucketKey}:${extra.rowId}`,
+          icons: resolveRingIcons(extra.driver, extra.name, extra.rawLabel),
+          name: `${extra.name} · ${extra.rowLabel}`,
+          primaryPercent: extra.remainingPercent,
+          primaryResetAt: extra.resetAt,
+          primaryLabel: extra.rowLabel,
+          secondaryPercent: null,
+          secondaryResetAt: null,
+          secondaryLabel: null,
+        });
+      }
+    } else {
+      for (const entry of list) {
+        items.push({
+          key: `${bucketKey}:${entry.rowId}`,
+          icons: resolveRingIcons(entry.driver, entry.name, entry.rawLabel),
+          name: list.length > 1 ? `${entry.name} · ${entry.rowLabel}` : entry.name,
+          primaryPercent: entry.remainingPercent,
+          primaryResetAt: entry.resetAt,
+          primaryLabel: entry.rowLabel,
+          secondaryPercent: null,
+          secondaryResetAt: null,
+          secondaryLabel: null,
+        });
+      }
+    }
+  }
+  return items;
+}
+
+function ConcentricLimitRing({ icons, primaryPercent, secondaryPercent }: { icons: string[]; primaryPercent: number; secondaryPercent: number | null }) {
+  const sessionBlockedByWeekly = secondaryPercent != null && secondaryPercent <= 0;
+  const outerClamped = Math.max(0, Math.min(100, primaryPercent));
+  const outerOffset = OUTER_RING_CIRCUMFERENCE * (1 - outerClamped / 100);
+  const outerColor = sessionBlockedByWeekly ? undefined : limitColor(primaryPercent);
+  const innerClamped = secondaryPercent != null ? Math.max(0, Math.min(100, secondaryPercent)) : null;
+  const innerOffset = innerClamped != null ? INNER_RING_CIRCUMFERENCE * (1 - innerClamped / 100) : 0;
+  const innerColor = secondaryPercent != null ? limitColor(secondaryPercent) : undefined;
+  return <div className={`limit-ring${sessionBlockedByWeekly ? ' session-blocked' : ''}`} aria-hidden="true">
+    <svg className="limit-ring-svg" viewBox="0 0 74 74">
+      <circle className="limit-ring-track" cx="37" cy="37" r={OUTER_RING_RADIUS} />
+      <circle
+        className={`limit-ring-progress${sessionBlockedByWeekly ? ' blocked' : ''}`}
+        cx="37"
+        cy="37"
+        r={OUTER_RING_RADIUS}
+        stroke={outerColor}
+        strokeDasharray={OUTER_RING_CIRCUMFERENCE}
+        strokeDashoffset={outerOffset}
+      />
+      {innerClamped != null && <>
+        <circle className="limit-ring-inner-track" cx="37" cy="37" r={INNER_RING_RADIUS} />
+        <circle
+          className="limit-ring-inner-progress"
+          cx="37"
+          cy="37"
+          r={INNER_RING_RADIUS}
+          stroke={innerColor}
+          strokeDasharray={INNER_RING_CIRCUMFERENCE}
+          strokeDashoffset={innerOffset}
+        />
+      </>}
+    </svg>
+    <div className="limit-ring-center">
+      <div className={`limit-ring-logos${icons.length > 1 ? ' dual' : ''}`}>
+        {icons.map(kind => <ProviderIcon key={kind} kind={kind} />)}
+      </div>
+      <strong className={`limit-ring-percent${sessionBlockedByWeekly ? ' blocked' : ''}`}>{primaryPercent}%</strong>
+      {secondaryPercent != null && <span className="limit-ring-subpercent">{secondaryPercent}%</span>}
+    </div>
+  </div>;
+}
+
+function ClockIcon() {
+  return <svg className="limit-meta-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" /><path d="M8 4.6v3.6l2.4 1.4" /></svg>;
+}
+
+function CalendarIcon() {
+  return <svg className="limit-meta-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="2" /><path d="M5.25 1.8v2.6M10.75 1.8v2.6M2.25 6.5h11.5" /></svg>;
+}
+
 function LimitBar({ left, color, even, refill = 0 }: { left: number; color: string; even?: number | null; refill?: number }) {
   return <div className="limit-track" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, left))}%`, background: color }} />{refill > 0 && <i className="limit-refill" style={{ width: `${Math.max(0, Math.min(100 - left, refill))}%`, color }} />}{even != null && <i className="limit-pace" style={{ left: `clamp(3px, ${even}%, calc(100% - 3px))` }} />}</div>;
 }
-function Limits({ groups, snapshot, act }: { groups: LimitGroup[]; snapshot: AppSnapshot; act: Act }) {
+function Limits({ groups, snapshot, act, compact: compactView = false }: { groups: LimitGroup[]; snapshot: AppSnapshot; act: Act; compact?: boolean }) {
   if (!snapshot.limits) return null;
-  const stale = limitsStaleness(snapshot.limits.checkedAt, Date.parse(snapshot.now));
+  const nowMs = Date.parse(snapshot.now);
+  const stale = limitsStaleness(snapshot.limits.checkedAt, nowMs);
+  if (compactView) {
+    const items = buildConcentricQuotas(groups);
+    const hasSecondary = items.some(item => item.secondaryPercent != null);
+    return <>
+      {hasSecondary && <div className="limit-rings-legend" aria-hidden="true">
+        <span><i className="legend-outer" />Session (5h)</span>
+        <span><i className="legend-inner" />Weekly (7d)</span>
+      </div>}
+      {snapshot.limits.readFailed && <Notice warning>Could not refresh limits. Showing the last read.</Notice>}
+      {stale && <Notice warning>{stale}</Notice>}
+      <div className="limit-rings-grid">
+        {items.map(item => {
+          const sessionBlockedByWeekly = item.secondaryPercent != null && item.secondaryPercent <= 0;
+          const primaryReset = shortResetDuration(item.primaryResetAt, nowMs);
+          const secondaryReset = shortResetDuration(item.secondaryResetAt, nowMs);
+          const tooltipParts = [
+            item.name,
+            `${item.primaryLabel}: ${item.primaryPercent}% left${sessionBlockedByWeekly ? ' (unavailable until weekly reset)' : ''}`,
+            formatResetWithExact(item.primaryResetAt, nowMs),
+            item.secondaryPercent != null ? `${item.secondaryLabel ?? 'Weekly'}: ${item.secondaryPercent}% left` : null,
+            item.secondaryResetAt ? formatResetWithExact(item.secondaryResetAt, nowMs) : null,
+          ].filter(Boolean).join(' · ');
+          return <article key={item.key} className="limit-ring-item" title={tooltipParts} aria-label={tooltipParts}>
+            <ConcentricLimitRing icons={item.icons} primaryPercent={item.primaryPercent} secondaryPercent={item.secondaryPercent} />
+            <div className="limit-ring-info">
+              <strong className="limit-ring-name">{item.name}</strong>
+              {primaryReset ? <span className={`limit-ring-time${sessionBlockedByWeekly ? ' blocked' : ''}`}><ClockIcon />{primaryReset}</span> : <span className={`limit-ring-time muted${sessionBlockedByWeekly ? ' blocked' : ''}`}>{item.primaryLabel}</span>}
+              {item.secondaryPercent != null && secondaryReset && <span className="limit-ring-time secondary"><CalendarIcon />{secondaryReset}</span>}
+            </div>
+          </article>;
+        })}
+      </div>
+      {snapshot.limits.notices.map(n => <Notice key={n} warning>{n}</Notice>)}
+      {!!snapshot.limits.skippedFiles && <p className="footnote">{snapshot.limits.skippedFiles} provider {snapshot.limits.skippedFiles === 1 ? 'file' : 'files'} could not be read.</p>}
+    </>;
+  }
   return <>
     {snapshot.limits.readFailed && <Notice warning>Could not refresh limits. Showing the last read.</Notice>}
     {stale && <Notice warning>{stale}</Notice>}
-    {groups.map(group => <section key={group.driver} className="limit-group"><h2><ProviderIcon kind={group.driver} />{group.label}</h2>{group.rows.map(row => {
-      const color = providerStyles[group.driver]?.color ?? '#aaa';
+    {groups.map(group => {
+      const cleanGroupLabel = cleanQuotaDisplayName(group.label, group.driver);
+      const weeklyRow = group.rows.find(r => isWeeklyWindow(r.id, r.label));
+      const weeklyExhaustedByMember = new Map<string, boolean>();
+      if (weeklyRow) {
+        if (weeklyRow.members.length > 0) {
+          for (const member of weeklyRow.members) {
+            weeklyExhaustedByMember.set(
+              cleanQuotaDisplayName(member.label, group.driver).toLowerCase(),
+              member.remainingPercent <= 0,
+            );
+          }
+        }
+      }
+      const groupWeeklyExhausted = weeklyRow != null && weeklyRow.members.length <= 1 && weeklyRow.remainingPercent <= 0;
+      const blockedBarColor = 'rgba(142, 142, 147, 0.48)';
+      return <section key={group.driver} className="limit-group"><h2><ProviderIcon kind={group.driver} />{cleanGroupLabel}</h2>{group.rows.map(row => {
+      const isSessionRow = !isWeeklyWindow(row.id, row.label);
+      const single = row.members.length === 1 ? row.members[0] : null;
+      const cleanedSingleLabel = single?.label ? cleanQuotaDisplayName(single.label, group.driver) : null;
+      const rowBlockedByWeekly = isSessionRow && (
+        single && cleanedSingleLabel
+          ? (weeklyExhaustedByMember.get(cleanedSingleLabel.toLowerCase()) ?? groupWeeklyExhausted)
+          : row.members.length <= 1 && groupWeeklyExhausted
+      );
+      const color = rowBlockedByWeekly ? blockedBarColor : limitColor(row.remainingPercent);
       const pace = row.pace === 'ahead' ? 'Ahead of pace' : row.pace === 'under' ? 'Under pace' : 'On pace';
-      return <article className="limit-card" key={row.id}>
-        <div className="limit-heading"><strong>{row.label}</strong><span>{row.remainingPercent}% <small>left</small></span>{row.pace && <small title={pace} aria-label={pace}>{row.pace === 'ahead' ? '↗' : row.pace === 'under' ? '↘' : '='}</small>}</div>
-        {row.members.length ? <div className="limit-members">{row.members.map((member, index) => {
-          const reset = limitReset(member.resetAt, Date.parse(snapshot.now));
-          const spoken = [`${member.label}: ${member.remainingPercent}% left`, reset, member.evenPaceLeft != null ? `${member.evenPaceLeft}% of the window left` : null, member.resetCredits ? `${member.resetCredits} reset ${member.resetCredits === 1 ? 'credit' : 'credits'} banked` : null].filter(Boolean).join(', ');
-          return <div key={index} title={spoken} aria-label={spoken}>
-            <div className="limit-member-heading">{row.members.length > 1 && <><strong>{member.label}</strong><span>{member.remainingPercent}%</span></>}{reset && <small>{reset.replace('resets in ', '↻ ')}</small>}</div>
-            <LimitBar left={member.remainingPercent} color={color} even={member.evenPaceLeft} refill={member.resetAt ? member.refillPercent : 0} />
+      const singleTag = single
+        ? [
+            cleanedSingleLabel && cleanedSingleLabel.toLowerCase() !== cleanGroupLabel.toLowerCase() ? cleanedSingleLabel : null,
+            single.plan && !cleanedSingleLabel?.toLowerCase().includes(single.plan.toLowerCase()) ? single.plan : null,
+          ].filter(Boolean).join(' · ')
+        : '';
+      return <article className={`limit-card${rowBlockedByWeekly ? ' blocked' : ''}`} key={row.id}>
+        {singleTag && <div className="limit-account-tag">{singleTag}</div>}
+        <div className="limit-heading"><strong>{row.label}</strong><span style={{ color: compactView ? color : undefined }}>{row.remainingPercent}%{!compactView && <> <small>left</small></>}</span>{row.pace && <small title={pace} aria-label={pace}>{row.pace === 'ahead' ? '↗' : row.pace === 'under' ? '↘' : '='}</small>}</div>
+        {row.members.length > 1 ? <div className="limit-members">{row.members.map((member, index) => {
+          const memberName = cleanQuotaDisplayName(member.label, group.driver);
+          const memberBlocked = isSessionRow && (weeklyExhaustedByMember.get(memberName.toLowerCase()) ?? false);
+          const reset = limitReset(member.resetAt, nowMs);
+          const resetDetail = formatResetWithExact(member.resetAt, nowMs);
+          const spoken = [`${memberName}: ${member.remainingPercent}% left${memberBlocked ? ' (unavailable until weekly reset)' : ''}`, reset, member.evenPaceLeft != null ? `${member.evenPaceLeft}% of the window left` : null, member.resetCredits ? `${member.resetCredits} reset ${member.resetCredits === 1 ? 'credit' : 'credits'} banked` : null].filter(Boolean).join(', ');
+          return <div key={index} className={memberBlocked ? 'limit-member blocked' : undefined} title={spoken} aria-label={spoken}>
+            <div className="limit-member-heading"><strong>{memberName}</strong><span>{member.remainingPercent}%</span>{resetDetail && <small>{resetDetail.replace('resets in ', '↻ ')}</small>}</div>
+            <LimitBar left={member.remainingPercent} color={memberBlocked ? blockedBarColor : limitColor(member.remainingPercent)} even={member.evenPaceLeft} refill={member.resetAt ? member.refillPercent : 0} />
           </div>;
-        })}</div> : <><LimitBar left={row.remainingPercent} color={color} />{row.resetAt && <small>{limitReset(row.resetAt, Date.parse(snapshot.now))}</small>}</>}
+        })}</div> : single ? <>
+          <LimitBar left={single.remainingPercent} color={rowBlockedByWeekly ? blockedBarColor : limitColor(single.remainingPercent)} even={single.evenPaceLeft} refill={single.resetAt ? single.refillPercent : 0} />
+          {single.resetAt && <small className="limit-reset-line">{formatResetWithExact(single.resetAt, nowMs)}</small>}
+        </> : <><LimitBar left={row.remainingPercent} color={color} />{row.resetAt && <small className="limit-reset-line">{formatResetWithExact(row.resetAt, nowMs)}</small>}</>}
       </article>;
-    })}</section>)}
-    {snapshot.limits.links.map(link => <article className="limit-link-card" key={link.url}><strong>{link.label}</strong>{!!link.accounts?.length && <small>{link.accounts.join(', ')}</small>}{(link.url === 'https://chatgpt.com/#settings/Usage' || link.message) && <p>{link.url === 'https://chatgpt.com/#settings/Usage' ? 'View usage in ChatGPT with your connected account.' : link.message}</p>}{link.url.startsWith('https://') && <button className="limit-link" onClick={() => void act('open_limit_link', { url: link.url })}>Manage usage ↗</button>}</article>)}
+    })}</section>;
+    })}
+    {!compactView && snapshot.limits.links.map(link => <article className="limit-link-card" key={link.url}><strong>{link.label}</strong>{!!link.accounts?.length && <small>{link.accounts.join(', ')}</small>}{(link.url === 'https://chatgpt.com/#settings/Usage' || link.message) && <p>{link.url === 'https://chatgpt.com/#settings/Usage' ? 'View usage in ChatGPT with your connected account.' : link.message}</p>}{link.url.startsWith('https://') && <button className="limit-link" onClick={() => void act('open_limit_link', { url: link.url })}>Manage usage ↗</button>}</article>)}
     {snapshot.limits.notices.map(n => <Notice key={n} warning>{n}</Notice>)}
     {!!snapshot.limits.skippedFiles && <p className="footnote">{snapshot.limits.skippedFiles} provider {snapshot.limits.skippedFiles === 1 ? 'file' : 'files'} could not be read.</p>}
-    <p className="footnote">Read from T3 Code's last check of each provider. This app never contacts a provider.</p>
+    {!compactView && <p className="footnote">Read from T3 Code's last check of each provider. This app never contacts a provider.</p>}
   </>;
 }
